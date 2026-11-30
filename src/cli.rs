@@ -34,7 +34,7 @@ pub struct Summary {
 pub fn summary(roots: &Roots) -> Summary {
     Summary {
         schema_version: JSON_SCHEMA_VERSION,
-        harnesses: sources::detect(roots),
+        harnesses: sources::summarize(roots),
     }
 }
 
@@ -63,6 +63,20 @@ fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()> {
             Status::NotFound => "not found",
         };
         writeln!(out, "{:<12} {}", h.harness.name(), state)?;
+        for u in &h.usage {
+            writeln!(
+                out,
+                "  {:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}",
+                u.model, u.input, u.output, u.cache_read, u.cache_write
+            )?;
+        }
+        if h.warnings > 0 {
+            writeln!(
+                out,
+                "  {} malformed or unreadable input warnings",
+                h.warnings
+            )?;
+        }
     }
     Ok(())
 }
