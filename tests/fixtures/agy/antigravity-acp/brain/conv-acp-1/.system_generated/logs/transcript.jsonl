@@ -1,0 +1,7 @@
+{"type":"SYSTEM_MESSAGE","created_at":"2026-11-01T10:00:00Z","content":"system prompt"}
+{"type":"USER_INPUT","created_at":"2026-11-01T10:00:00Z","model":123,"input_tokens":"not-a-number","content":["hello"]}
+{"type":"PLANNER_RESPONSE","created_at":"2026-11-01T10:00:01Z","model":"gemini-3-pro","input_tokens":100,"output_tokens":40,"cache_read_tokens":200,"status":"DONE"}
+{"type":"GENERIC","created_at":"2026-11-01T10:00:01Z","payload":{"nested":true}}
+{"type":"PLANNER_RESPONSE","model":
+{"type":"PLANNER_RESPONSE","created_at":"2026-11-01T10:00:02Z","model":"gemini-3-pro","input_tokens":10}
+{"type":"PLANNER_RESPONSE","created_at":"2026-11-01T10:00:03Z","model":"gemini-3-flash","input_tokens":20,"output_tokens":5,"cache_read_tokens":50}
