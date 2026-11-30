@@ -1,0 +1,2 @@
+{"type":"USER_INPUT","created_at":"2026-11-01T11:00:00Z","content":"run checks"}
+{"type":"PLANNER_RESPONSE","created_at":"2026-11-01T11:00:01Z","model":"gemini-3-pro","input_tokens":50,"output_tokens":10,"cache_read_tokens":100}

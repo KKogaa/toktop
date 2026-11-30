@@ -8,7 +8,7 @@ pub mod agy;
 pub mod claude;
 pub mod opencode;
 
-use crate::usage::total_by_model;
+use crate::usage::{total_by_model, UsageEvent};
 
 /// Which coding-agent harness produced a usage event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -112,20 +112,35 @@ pub fn detect(roots: &Roots) -> Vec<SourceStatus> {
 pub fn summarize(roots: &Roots) -> Vec<SourceStatus> {
     let mut statuses = detect(roots);
     for source in &mut statuses {
-        if source.harness == Harness::ClaudeCode && source.status == Status::Found {
-            let collected = claude::collect(&source.paths[0]);
-            source.warnings = collected.warnings;
-            source.usage = total_by_model(&collected.events)
-                .into_iter()
-                .map(|(model, totals)| ModelUsage {
-                    model,
-                    input: totals.input,
-                    output: totals.output,
-                    cache_read: totals.cache_read,
-                    cache_write: totals.cache_write,
-                })
-                .collect();
+        if source.status != Status::Found {
+            continue;
+        }
+        match source.harness {
+            Harness::ClaudeCode => {
+                let collected = claude::collect(&source.paths[0]);
+                source.warnings = collected.warnings;
+                source.usage = usage_by_model(&collected.events);
+            }
+            Harness::Agy => {
+                let collected = agy::collect_all(&source.paths);
+                source.warnings = collected.warnings;
+                source.usage = usage_by_model(&collected.events);
+            }
+            Harness::Opencode => {}
         }
     }
     statuses
+}
+
+fn usage_by_model(events: &[UsageEvent]) -> Vec<ModelUsage> {
+    total_by_model(events)
+        .into_iter()
+        .map(|(model, totals)| ModelUsage {
+            model,
+            input: totals.input,
+            output: totals.output,
+            cache_read: totals.cache_read,
+            cache_write: totals.cache_write,
+        })
+        .collect()
 }
