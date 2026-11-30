@@ -1,0 +1,8 @@
+//! Library entry point so integration tests and the binary share one code path.
+
+pub mod cli;
+pub mod sources;
+pub mod tui;
+
+/// Version of the `--json` output. Bump on breaking changes to its shape.
+pub const JSON_SCHEMA_VERSION: u32 = 1;
