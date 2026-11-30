@@ -63,6 +63,20 @@ fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()> {
             Status::NotFound => "not found",
         };
         writeln!(out, "{:<12} {}", h.harness.name(), state)?;
+        for u in &h.usage {
+            writeln!(
+                out,
+                "  {:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}",
+                u.model, u.input, u.output, u.cache_read, u.cache_write
+            )?;
+        }
+        if h.warnings > 0 {
+            writeln!(
+                out,
+                "  skipped {} malformed or unreadable lines",
+                h.warnings
+            )?;
+        }
     }
     Ok(())
 }

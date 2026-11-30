@@ -8,6 +8,8 @@ pub mod agy;
 pub mod claude;
 pub mod opencode;
 
+use crate::usage::total_by_model;
+
 /// Which coding-agent harness produced a usage event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -29,12 +31,25 @@ impl Harness {
     }
 }
 
-/// Whether a harness's local data was found on this machine.
+/// Token totals for one model, as reported in the summary.
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelUsage {
+    pub model: String,
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+/// Whether a harness's local data was found on this machine, and what it holds.
 #[derive(Debug, Clone, Serialize)]
 pub struct SourceStatus {
     pub harness: Harness,
     pub status: Status,
     pub paths: Vec<PathBuf>,
+    pub usage: Vec<ModelUsage>,
+    /// Lines that could not be parsed and were skipped.
+    pub warnings: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -67,7 +82,7 @@ impl Roots {
     }
 }
 
-/// Detect which harnesses have local data under `roots`.
+/// Detect which harnesses have local data under `roots` and read their usage.
 pub fn detect(roots: &Roots) -> Vec<SourceStatus> {
     Harness::ALL
         .iter()
@@ -82,10 +97,30 @@ pub fn detect(roots: &Roots) -> Vec<SourceStatus> {
             } else {
                 Status::Found
             };
+            let mut usage = Vec::new();
+            let mut warnings = 0;
+            if status == Status::Found {
+                if let Harness::ClaudeCode = harness {
+                    let collected = claude::collect(&paths[0]);
+                    warnings = collected.warnings;
+                    usage = total_by_model(&collected.events)
+                        .into_iter()
+                        .map(|(model, totals)| ModelUsage {
+                            model,
+                            input: totals.input,
+                            output: totals.output,
+                            cache_read: totals.cache_read,
+                            cache_write: totals.cache_write,
+                        })
+                        .collect();
+                }
+            }
             SourceStatus {
                 harness,
                 status,
                 paths,
+                usage,
+                warnings,
             }
         })
         .collect()
