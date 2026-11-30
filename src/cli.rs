@@ -73,7 +73,7 @@ fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()> {
         if h.warnings > 0 {
             writeln!(
                 out,
-                "  skipped {} malformed or unreadable lines",
+                "  {} malformed or unreadable input warnings",
                 h.warnings
             )?;
         }

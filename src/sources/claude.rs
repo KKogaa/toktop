@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -18,7 +19,7 @@ pub fn roots(home: &Path) -> Vec<PathBuf> {
     vec![home.join(".claude").join("projects")]
 }
 
-/// Events collected from Claude Code transcripts, plus how many lines were skipped.
+/// Events collected from Claude Code transcripts and the number of read warnings.
 #[derive(Debug, Default)]
 pub struct ClaudeUsage {
     pub events: Vec<UsageEvent>,
@@ -66,20 +67,25 @@ struct Usage {
 pub fn collect(projects_root: &Path) -> ClaudeUsage {
     let mut usage = ClaudeUsage::default();
     let mut seen: HashSet<DedupKey> = HashSet::new();
-    for file in jsonl_files(projects_root) {
+    for file in jsonl_files(projects_root, &mut usage.warnings) {
         read_file(&file, &mut usage, &mut seen);
     }
     usage
 }
 
-fn jsonl_files(root: &Path) -> Vec<PathBuf> {
+fn jsonl_files(root: &Path, warnings: &mut u64) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
+            *warnings += 1;
             continue;
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let Ok(entry) = entry else {
+                *warnings += 1;
+                continue;
+            };
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
@@ -97,15 +103,26 @@ fn read_file(path: &Path, usage: &mut ClaudeUsage, seen: &mut HashSet<DedupKey>)
         .and_then(Path::file_name)
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let Ok(content) = fs::read_to_string(path) else {
+    let Ok(file) = fs::File::open(path) else {
         usage.warnings += 1;
         return;
     };
-    for line in content.lines() {
-        if line.is_empty() {
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => {
+                usage.warnings += 1;
+                break;
+            }
+        }
+        if line == b"\n" || line == b"\r\n" {
             continue;
         }
-        match parse_line(line, &project) {
+        match parse_line(&line, &project) {
             Ok(Some((key, event))) => {
                 if seen.insert(key) {
                     usage.events.push(event);
@@ -127,8 +144,8 @@ struct DedupKey {
 
 /// Parse one transcript line into `(dedup key, event)`, `None` for lines without
 /// usage, or an error for malformed or unusable assistant lines.
-fn parse_line(line: &str, project: &str) -> Result<Option<(DedupKey, UsageEvent)>, ()> {
-    let parsed: Line = serde_json::from_str(line).map_err(|_| ())?;
+fn parse_line(line: &[u8], project: &str) -> Result<Option<(DedupKey, UsageEvent)>, ()> {
+    let parsed: Line = serde_json::from_slice(line).map_err(|_| ())?;
     if parsed.r#type.as_deref() != Some("assistant") {
         return Ok(None);
     }

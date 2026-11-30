@@ -48,7 +48,7 @@ pub struct SourceStatus {
     pub status: Status,
     pub paths: Vec<PathBuf>,
     pub usage: Vec<ModelUsage>,
-    /// Lines that could not be parsed and were skipped.
+    /// Malformed lines and input read failures.
     pub warnings: u64,
 }
 

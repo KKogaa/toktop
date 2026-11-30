@@ -1,4 +1,5 @@
 use std::fs;
+use std::process::Command;
 
 use toktop::cli::summary;
 use toktop::sources::{claude, Harness, Roots, Status};
@@ -75,6 +76,30 @@ fn malformed_lines_are_skipped_with_a_warning_count() {
 }
 
 #[test]
+fn invalid_utf8_line_does_not_discard_other_events() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("projects");
+    fs::create_dir(&root).unwrap();
+    let contents = b"\xff\n{\"type\":\"assistant\",\"requestId\":\"req\",\"message\":{\"id\":\"msg\",\"model\":\"test-model\",\"usage\":{\"input_tokens\":12}}}\n";
+    fs::write(root.join("session.jsonl"), contents).unwrap();
+
+    let collected = claude::collect(&root);
+    assert_eq!(collected.warnings, 1);
+    assert_eq!(collected.events.len(), 1);
+    assert_eq!(collected.events[0].input, 12);
+}
+
+#[test]
+fn unreadable_project_root_is_reported() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("projects");
+    fs::write(&root, b"not a directory").unwrap();
+
+    let collected = claude::collect(&root);
+    assert_eq!(collected.warnings, 1);
+}
+
+#[test]
 fn events_carry_project_session_and_timestamp() {
     let home = fixture_home();
     let collected = claude::collect(&home.path().join(".claude/projects"));
@@ -110,6 +135,32 @@ fn summary_reports_claude_usage_in_text_and_json() {
     assert_eq!(claude_json["usage"][0]["input"], 110);
     assert_eq!(claude_json["usage"][0]["cache_write"], 330);
     assert_eq!(claude_json["warnings"], 1);
+}
+
+#[test]
+fn cli_summary_reports_totals_and_warnings() {
+    let home = fixture_home();
+    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+        .env("HOME", home.path())
+        .arg("summary")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("claude-opus-5-5"));
+    assert!(text.contains("in          110"));
+    assert!(text.contains("cache-w          330"));
+    assert!(text.contains("1 malformed or unreadable input warnings"));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+        .env("HOME", home.path())
+        .args(["summary", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["harnesses"][0]["usage"][0]["input"], 110);
+    assert_eq!(json["harnesses"][0]["warnings"], 1);
 }
 
 #[test]
