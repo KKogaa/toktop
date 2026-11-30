@@ -1,0 +1,65 @@
+# AGENTS.md — toktop
+
+## Project
+toktop is a personal, Linux-only Rust TUI + CLI that shows token usage, estimated cost, cache
+efficiency and fleet-route headroom across Claude Code, Antigravity (agy) and OpenCode.
+Read the [brief](docs/product/toktop/brief.md) and the [ADRs](docs/adr/) before starting a story.
+Backlog: GitHub Project **toktop** (owner `KKogaa`), issues in `KKogaa/toktop`.
+
+## Commands
+| Task | Command |
+|---|---|
+| Install toolchain | `rustup show` (reads `rust-toolchain.toml`, 1.81.0) |
+| Dev (dashboard) | `cargo run` |
+| Dev (report) | `cargo run -- summary` / `cargo run -- summary --json` |
+| Format | `cargo fmt --all` (CI: `cargo fmt --all --check`) |
+| Lint | `cargo clippy --all-targets --locked -- -D warnings` |
+| Test | `cargo test --locked` |
+| Build | `cargo build --release --locked` |
+| Install locally | `cargo install --path . --locked` (binary in `~/.cargo/bin/toktop`) |
+
+There is no deploy: it's a local binary. CI (`.github/workflows/ci.yml`, job `ci`) runs fmt,
+clippy, test and release build on every PR and on pushes to `main`.
+
+## Project structure
+- `src/main.rs` — thin binary: parse args, call `cli::run`.
+- `src/lib.rs` — library root; shared by the binary and `tests/`.
+- `src/cli.rs` — clap commands and text/JSON report output.
+- `src/tui.rs` — ratatui dashboard (grow into `src/tui/` with one file per view).
+- `src/sources/` — one module per harness (`claude.rs`, `agy.rs`, `opencode.rs`) that turns local
+  logs into usage events. `mod.rs` holds `Harness`, `Roots` and detection.
+- Planned: `src/usage.rs` (event type + window aggregation), `src/pricing/`, `src/fleet/`
+  (fleet-models.json, fleet-route state, route preview), `src/cache.rs`.
+- `tests/` — integration tests; fixtures in `tests/fixtures/<harness>/`.
+- `docs/adr/` — decisions; `docs/product/toktop/` — brief and backlog.
+
+## Conventions
+- Branches: `feat/<issue>-<slug>`, `fix/<issue>-<slug>`, `chore/<slug>`.
+- Conventional Commits (`feat: ...`, `fix(opencode): ...`). One story per PR, `Closes #N` in the
+  body. Squash merge into `main`; never push to `main` directly.
+- New behaviour needs tests. Parsers get fixture-based tests, including a malformed line.
+- Paths are always resolved from `Roots` (a home dir), never hard-coded `$HOME`, so tests can use
+  a temp dir.
+- **Never commit real transcripts or DB rows**: they contain prompts and paths. Write small
+  synthetic fixtures shaped like the samples in ADR 0002.
+- Read-only toward harness data. Never write `fleet-route.json`; shell out to
+  `fleet-route mark` (ADR 0003). No network calls.
+- Keep MSRV 1.81: if `cargo build` reports a crate needs a newer rustc, pin an older version
+  (`cargo update <crate> --precise <ver>`) rather than bumping the toolchain.
+
+## Architecture
+- Each source yields `UsageEvent { harness, model, project, session, timestamp, input, output,
+  cache_read, cache_write }`; everything else (windows 5h/24h/7d/30d/all, cost, cache ratio,
+  headroom, drill-down) aggregates those events.
+- Claude Code dedup key: `message.id` + `requestId` (first seen wins). OpenCode: SQLite opened
+  read-only. agy: `PLANNER_RESPONSE` entries; project via workspace-path heuristic, else
+  `unattributed`.
+- `--json` output carries `schema_version` (`JSON_SCHEMA_VERSION` in `lib.rs`); bump it on
+  breaking changes.
+- Key ADRs: [0001 stack](docs/adr/0001-rust-single-binary.md),
+  [0002 data sources](docs/adr/0002-local-read-only-sources.md),
+  [0003 pricing & fleet-route](docs/adr/0003-offline-pricing-and-fleet-route.md).
+
+## Definition of done
+Acceptance criteria met, tests added, `cargo fmt`, `clippy -D warnings` and `cargo test` pass
+locally and in CI, README/AGENTS.md updated if commands or structure changed.

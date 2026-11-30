@@ -1,0 +1,398 @@
+{
+  "repo": "KKogaa/toktop",
+  "project": { "owner": "KKogaa", "title": "toktop" },
+  "product": {
+    "name": "toktop",
+    "problem": "Kogaa runs a personal fleet of coding agents (Claude Code, Antigravity, OpenCode) routed by fleet-route, but token usage, quota headroom, cost and cache efficiency are scattered across /usage, fleet-route usage and raw transcripts.",
+    "vision": "A fast, offline Rust TUI and CLI that shows tokens, headroom, cost and routing across the whole fleet in one place.",
+    "outcomes": [
+      "Kogaa stops using /usage and fleet-route usage for 2 straight weeks",
+      "All 3 harnesses reported in under 1s on a warm cache, within 2% of a manual spot-check per harness",
+      "toktop summary --json has a stable schema and is used by at least one script or agent"
+    ],
+    "outOfScope": [
+      "Live ao subagent tree",
+      "Burn-rate sparklines and ETA alerts",
+      "Network pricing fetch",
+      "macOS and Windows",
+      "Publishing to crates.io"
+    ],
+    "openQuestions": [
+      "Exact OpenCode storage schema on this machine (tech-lead)",
+      "Can fleet-route expose its route decision as a JSON command instead of toktop mirroring it? (Kogaa)",
+      "Default TUI refresh interval (Kogaa, proposed 2s)"
+    ]
+  },
+  "epics": [
+    {
+      "id": "usage-in-one-place",
+      "title": "All my token usage across harnesses in one report",
+      "description": "Read Claude Code, Antigravity and OpenCode logs locally and report tokens by harness and model per time window, from the CLI and as JSON.",
+      "outcome": "One command shows usage for all 3 harnesses within 2% of a manual spot-check.",
+      "priority": "P0",
+      "stories": [
+        {
+          "id": "claude-usage",
+          "title": "Claude Code usage counted without duplicates",
+          "story": "As a fleet operator, I want toktop to read my Claude Code transcripts so that my Claude token usage is counted accurately without double counting.",
+          "acceptance": [
+            "Given JSONL files under ~/.claude/projects, when I run toktop summary, then input, output, cache-read and cache-write tokens are totaled per model",
+            "Given the same message appears in several lines or files with the same message.id and requestId, when totals are computed, then it is counted once",
+            "Given a malformed or truncated JSONL line, when it is parsed, then it is skipped with a warning count and the rest of the file is still counted",
+            "Given ~/.claude does not exist, when I run toktop summary, then Claude Code shows as not found instead of an error"
+          ],
+          "priority": "P0",
+          "size": "M",
+          "notes": "Tech-lead verifies the exact JSONL fields and captures fixtures during setup.",
+          "dependsOn": []
+        },
+        {
+          "id": "agy-usage",
+          "title": "Antigravity (agy) usage counted from transcripts",
+          "story": "As a fleet operator, I want toktop to read my Antigravity transcripts so that agy token usage appears next to the other harnesses.",
+          "acceptance": [
+            "Given transcript.jsonl files under ~/.gemini/antigravity-acp and antigravity-cli brain/*/.system_generated/logs, when I run toktop summary, then PLANNER_RESPONSE entries are totaled by model using input_tokens, output_tokens and cache_read_tokens at created_at",
+            "Given entries of other types, when parsing, then they are ignored",
+            "Given an entry missing token fields, when parsing, then it is skipped and counted in a warnings total",
+            "Given neither antigravity directory exists, when I run toktop summary, then agy shows as not found instead of an error"
+          ],
+          "priority": "P0",
+          "size": "M",
+          "dependsOn": []
+        },
+        {
+          "id": "opencode-usage",
+          "title": "OpenCode usage counted",
+          "story": "As a fleet operator, I want toktop to read OpenCode's local storage so that OpenCode token usage is included in my totals.",
+          "acceptance": [
+            "Given ~/.local/share/opencode/opencode.db exists, when I run toktop summary, then OpenCode tokens are totaled by model and time",
+            "Given only the legacy storage/message JSON files exist, when I run toktop summary, then the same totals are produced from them",
+            "Given the database is locked by a running OpenCode, when toktop reads it, then it opens read-only and does not block or corrupt OpenCode",
+            "Given an unknown schema version, when toktop reads it, then OpenCode shows as unsupported schema with a hint instead of crashing"
+          ],
+          "priority": "P0",
+          "size": "M",
+          "notes": "Tech-lead verifies the SQLite tables vs the legacy JSON layout during setup.",
+          "dependsOn": []
+        },
+        {
+          "id": "time-windows",
+          "title": "Totals per 5h/24h/7d/30d/all-time window",
+          "story": "As a fleet operator, I want usage grouped into 5h, 24h, 7d, 30d and all-time windows so that I can match them to provider limit periods.",
+          "acceptance": [
+            "Given usage events with timestamps, when I run toktop summary --window 5h, then only events from the last 5 hours are totaled",
+            "Given no --window flag, when I run toktop summary, then all five windows are shown",
+            "Given an invalid window like 3x, when I run toktop summary --window 3x, then I get an error listing the valid windows and exit code 2",
+            "Given a window with no events, when it is shown, then it displays zero instead of being omitted"
+          ],
+          "priority": "P0",
+          "size": "S",
+          "dependsOn": ["claude-usage"]
+        },
+        {
+          "id": "summary-json",
+          "title": "toktop summary with clean --json",
+          "story": "As a fleet operator scripting my agents, I want toktop summary --json so that scripts and agents can read usage without parsing tables.",
+          "acceptance": [
+            "Given usage data, when I run toktop summary --json, then stdout is a single valid JSON document with a schema version and per-window, per-harness, per-model totals",
+            "Given --json, when warnings occur, then they go to stderr or a warnings field and never break the JSON on stdout",
+            "Given a harness is not found, when I run toktop summary --json, then it appears with status not_found and zero totals"
+          ],
+          "priority": "P0",
+          "size": "S",
+          "dependsOn": ["time-windows"]
+        },
+        {
+          "id": "fast-rescan",
+          "title": "Sub-second reports through an incremental cache",
+          "story": "As a fleet operator, I want repeat runs to finish in under a second so that toktop is faster than checking /usage.",
+          "acceptance": [
+            "Given a warm cache, when I run toktop summary, then it completes in under 1s on my machine",
+            "Given new lines appended to a transcript since the last run, when I run toktop summary, then only the new data is parsed and totals include it",
+            "Given the cache file is corrupt or from an older version, when toktop starts, then it rebuilds the cache and still reports correctly"
+          ],
+          "priority": "P1",
+          "size": "M",
+          "dependsOn": ["claude-usage"]
+        }
+      ]
+    },
+    {
+      "id": "live-dashboard",
+      "title": "Watch usage live in a terminal dashboard",
+      "description": "Running toktop with no arguments opens a ratatui dashboard that refreshes on its own.",
+      "outcome": "toktop replaces opening /usage during a working session.",
+      "priority": "P0",
+      "stories": [
+        {
+          "id": "tui-overview",
+          "title": "TUI overview: harness x model x window",
+          "story": "As a fleet operator, I want running toktop to open a dashboard of tokens by harness and model so that I see the whole fleet at a glance.",
+          "acceptance": [
+            "Given usage data, when I run toktop, then a table shows tokens by harness and model for the selected window",
+            "Given the dashboard is open, when I press the window keys, then the table switches between 5h, 24h, 7d, 30d and all-time",
+            "Given no harness data at all, when I run toktop, then an empty state explains which paths were searched",
+            "Given a terminal smaller than the minimum size, when the dashboard renders, then it shows a resize hint instead of garbled output"
+          ],
+          "priority": "P0",
+          "size": "M",
+          "dependsOn": ["time-windows"]
+        },
+        {
+          "id": "tui-auto-refresh",
+          "title": "Dashboard refreshes on its own",
+          "story": "As a fleet operator, I want the dashboard to refresh automatically so that I can watch usage grow while agents run.",
+          "acceptance": [
+            "Given the dashboard is open, when new usage is written by any harness, then it appears within the refresh interval without a keypress",
+            "Given --interval 5, when the dashboard runs, then it refreshes every 5 seconds",
+            "Given a refresh fails on one harness, when the dashboard updates, then the other harnesses still update and the failing one shows a stale marker"
+          ],
+          "priority": "P0",
+          "size": "S",
+          "dependsOn": ["tui-overview"]
+        },
+        {
+          "id": "tui-keymap-help",
+          "title": "Discoverable keys and help overlay",
+          "story": "As a fleet operator, I want a help overlay listing keys so that I don't have to remember shortcuts.",
+          "acceptance": [
+            "Given the dashboard is open, when I press ?, then an overlay lists all keybindings",
+            "Given the overlay is open, when I press Esc or ?, then it closes and the dashboard keeps its state"
+          ],
+          "priority": "P2",
+          "size": "XS",
+          "dependsOn": ["tui-overview"]
+        }
+      ]
+    },
+    {
+      "id": "headroom",
+      "title": "Know each model's headroom before fleet-route stops using it",
+      "description": "Show quota and limit bars from fleet-models.json, fleet-route's exhausted state and calibration, and let me flip a model's state with one key.",
+      "outcome": "I never need to run fleet-route usage to know if a model has headroom.",
+      "priority": "P0",
+      "stories": [
+        {
+          "id": "quota-bars",
+          "title": "Limit bars per model from fleet-models.json",
+          "story": "As a fleet operator, I want a usage-vs-limit bar for each routed model so that I see how close each one is to its cap.",
+          "acceptance": [
+            "Given fleet-models.json defines a limit and window for a model, when I open the headroom view, then a bar shows used vs limit for that window",
+            "Given usage is above 80 percent of the limit, when the bar renders, then it is highlighted as a warning",
+            "Given a model has no limit defined, when the headroom view renders, then it shows usage with no limit instead of a bar",
+            "Given fleet-models.json is missing or invalid, when I open the headroom view, then I see the path and the parse error, and the rest of toktop still works"
+          ],
+          "priority": "P0",
+          "size": "M",
+          "dependsOn": ["time-windows"]
+        },
+        {
+          "id": "exhausted-state",
+          "title": "Show fleet-route exhausted/ok state",
+          "story": "As a fleet operator, I want to see which models fleet-route considers exhausted so that I know what the router will skip.",
+          "acceptance": [
+            "Given ~/.local/state/dotagents/fleet-route.json marks a model exhausted, when I open the headroom view, then that model shows as exhausted with when it was marked",
+            "Given the state file changes while the dashboard is open, when it next refreshes, then the new state is shown",
+            "Given the state file does not exist, when I open the headroom view, then all models show as ok"
+          ],
+          "priority": "P0",
+          "size": "S",
+          "dependsOn": []
+        },
+        {
+          "id": "calibration-compare",
+          "title": "Compare toktop counts with fleet-route calibration",
+          "story": "As a fleet operator, I want toktop's measured usage shown next to fleet-route's calibration so that I can spot when the calibration has drifted.",
+          "acceptance": [
+            "Given fleet-models.json has calibration values for a model, when I open the headroom view, then measured and calibrated values are shown side by side with the percent difference",
+            "Given the difference is above 20 percent, when it renders, then it is flagged as drift",
+            "Given a model has no calibration, when it renders, then the column shows n/a"
+          ],
+          "priority": "P1",
+          "size": "S",
+          "dependsOn": ["quota-bars"]
+        },
+        {
+          "id": "toggle-exhausted",
+          "title": "1-key exhausted/ok toggle through fleet-route mark",
+          "story": "As a fleet operator, I want to flip a model between exhausted and ok with one key so that I can correct routing without leaving the dashboard.",
+          "acceptance": [
+            "Given a model is selected in the headroom view, when I press the toggle key and confirm, then toktop runs fleet-route mark with the new state and shows the result",
+            "Given fleet-route mark exits non-zero or is not on PATH, when I toggle, then the error is shown and the displayed state does not change",
+            "Given any toggle, when it runs, then toktop never writes fleet-route.json itself"
+          ],
+          "priority": "P1",
+          "size": "S",
+          "dependsOn": ["exhausted-state"]
+        },
+        {
+          "id": "headroom-json",
+          "title": "Headroom and state in --json",
+          "story": "As a fleet operator scripting my agents, I want headroom and exhausted state in JSON so that scripts can decide before calling a model.",
+          "acceptance": [
+            "Given limits and state are available, when I run toktop summary --json, then each model includes used, limit, percent and state",
+            "Given fleet-models.json is unreadable, when I run toktop summary --json, then headroom fields are null and an error is reported in the warnings field"
+          ],
+          "priority": "P1",
+          "size": "XS",
+          "dependsOn": ["quota-bars", "summary-json"]
+        }
+      ]
+    },
+    {
+      "id": "cost-and-cache",
+      "title": "See what my usage would cost and how well caching works",
+      "description": "Estimate USD cost from offline built-in prices overridable in pricing.toml, and show cache efficiency.",
+      "outcome": "Every priced model shows an estimated cost and cache ratio; unpriced ones show n/a.",
+      "priority": "P0",
+      "stories": [
+        {
+          "id": "builtin-pricing",
+          "title": "Estimated USD cost from built-in prices",
+          "story": "As a fleet operator, I want an estimated USD cost per harness and model so that I understand what my usage is worth.",
+          "acceptance": [
+            "Given a model with a built-in price, when I view a window, then estimated cost is computed from input, output, cache-read and cache-write tokens at their own rates",
+            "Given a model with no known price, when cost is shown, then it displays n/a and is excluded from totals with a note",
+            "Given cost is shown, when I look at the total, then it is labeled as an estimate"
+          ],
+          "priority": "P0",
+          "size": "M",
+          "dependsOn": ["time-windows"]
+        },
+        {
+          "id": "pricing-override",
+          "title": "Override prices in pricing.toml with globs",
+          "story": "As a fleet operator, I want to override and add prices in ~/.config/toktop/pricing.toml with glob patterns so that aliases and new models get priced without a rebuild.",
+          "acceptance": [
+            "Given pricing.toml has an entry for gemini-4-neon-*, when a model named gemini-4-neon-preview is reported, then that price is used",
+            "Given both a built-in price and a pricing.toml entry match, when cost is computed, then the pricing.toml entry wins and the most specific glob wins among overrides",
+            "Given pricing.toml has a syntax error, when toktop starts, then it shows the file, line and error and falls back to built-in prices"
+          ],
+          "priority": "P0",
+          "size": "S",
+          "dependsOn": ["builtin-pricing"]
+        },
+        {
+          "id": "cache-efficiency",
+          "title": "Cache hit ratio and savings per harness/model",
+          "story": "As a fleet operator, I want to see cache hit ratio per harness and model so that I know whether caching is working.",
+          "acceptance": [
+            "Given cache-read and input tokens for a model, when I view a window, then the cache hit ratio is shown as a percentage",
+            "Given a harness that reports no cache fields, when it renders, then cache columns show n/a instead of 0 percent"
+          ],
+          "priority": "P0",
+          "size": "S",
+          "dependsOn": ["time-windows"]
+        },
+        {
+          "id": "cost-json",
+          "title": "Cost and cache fields in --json",
+          "story": "As a fleet operator scripting my agents, I want cost and cache data in JSON so that I can track spend in scripts.",
+          "acceptance": [
+            "Given priced models, when I run toktop summary --json, then each model includes cost_usd and cache_hit_ratio",
+            "Given an unpriced model, when I run toktop summary --json, then cost_usd is null"
+          ],
+          "priority": "P1",
+          "size": "XS",
+          "dependsOn": ["builtin-pricing", "summary-json"]
+        }
+      ]
+    },
+    {
+      "id": "drill-down",
+      "title": "Find which project and session burned the tokens",
+      "description": "Break usage down by project and session in the CLI and TUI, including a heuristic for agy sessions.",
+      "outcome": "I can name the top project and session for any window in a few keypresses.",
+      "priority": "P0",
+      "stories": [
+        {
+          "id": "project-breakdown",
+          "title": "Usage per project",
+          "story": "As a fleet operator, I want usage broken down by project so that I know which repos consume my quota.",
+          "acceptance": [
+            "Given usage from several projects, when I open the projects view, then projects are listed by tokens descending with harness split and cost",
+            "Given a window with no usage, when I open the projects view, then an empty state is shown"
+          ],
+          "priority": "P0",
+          "size": "M",
+          "dependsOn": ["time-windows"]
+        },
+        {
+          "id": "agy-attribution",
+          "title": "Map agy sessions to projects, with an unattributed fallback",
+          "story": "As a fleet operator, I want agy sessions mapped to projects by workspace path so that agy usage shows up per project.",
+          "acceptance": [
+            "Given an agy transcript that references a workspace path, when usage is attributed, then it is assigned to that project",
+            "Given no workspace path can be found, when usage is attributed, then it is assigned to unattributed",
+            "Given the projects view, when it renders, then the unattributed share of agy tokens is visible"
+          ],
+          "priority": "P0",
+          "size": "S",
+          "dependsOn": ["agy-usage"]
+        },
+        {
+          "id": "session-drilldown",
+          "title": "Drill from a project into its sessions in the TUI",
+          "story": "As a fleet operator, I want to open a project and see its sessions so that I can find the run that burned the most tokens.",
+          "acceptance": [
+            "Given a project is selected, when I press Enter, then its sessions are listed with start time, harness, model, tokens and cost",
+            "Given I am in the sessions list, when I press Esc, then I return to the projects view with the selection kept",
+            "Given a project with a single session, when I drill in, then that session is shown directly"
+          ],
+          "priority": "P1",
+          "size": "M",
+          "dependsOn": ["project-breakdown", "tui-overview"]
+        },
+        {
+          "id": "projects-cli",
+          "title": "toktop projects / sessions with --json",
+          "story": "As a fleet operator scripting my agents, I want toktop projects and toktop sessions commands with --json so that I can query attribution from scripts.",
+          "acceptance": [
+            "Given usage data, when I run toktop projects --window 7d --json, then I get projects with totals and cost",
+            "Given a project name, when I run toktop sessions --project name --json, then I get that project's sessions",
+            "Given an unknown project name, when I run toktop sessions --project name, then I get a not found error and exit code 1"
+          ],
+          "priority": "P1",
+          "size": "S",
+          "dependsOn": ["project-breakdown"]
+        }
+      ]
+    },
+    {
+      "id": "route-preview",
+      "title": "See which model fleet-route would pick for each role",
+      "description": "Preview fleet-route's choice for plan, implement, review and scout given current state, mirroring dotagents/bin/fleet-route.",
+      "outcome": "The route preview matches fleet-route's actual choice in golden tests.",
+      "priority": "P1",
+      "stories": [
+        {
+          "id": "role-preview",
+          "title": "Route preview for plan/implement/review/scout",
+          "story": "As a fleet operator, I want to see which model fleet-route would pick for each role right now so that I can predict routing before starting work.",
+          "acceptance": [
+            "Given the current catalog and exhausted state, when I open the route view, then each role shows the model fleet-route would pick and the fallback chain",
+            "Given a model is toggled exhausted, when the route view refreshes, then the preview moves to the next eligible model",
+            "Given every candidate for a role is exhausted, when the route view renders, then the role shows no eligible model in a warning style",
+            "Given golden fixtures of fleet-route state, when tests run, then toktop's preview matches fleet-route's output for every role"
+          ],
+          "priority": "P1",
+          "size": "M",
+          "notes": "Prefer calling a fleet-route JSON command if one becomes available, rather than mirroring its logic (open question).",
+          "dependsOn": ["exhausted-state"]
+        },
+        {
+          "id": "route-preview-json",
+          "title": "Route preview in --json",
+          "story": "As a fleet operator scripting my agents, I want the route preview in JSON so that scripts can show or log routing decisions.",
+          "acceptance": [
+            "Given current state, when I run toktop route --json, then each role includes the chosen model and fallback chain",
+            "Given no eligible model for a role, when I run toktop route --json, then that role's model is null with a reason"
+          ],
+          "priority": "P2",
+          "size": "XS",
+          "dependsOn": ["role-preview"]
+        }
+      ]
+    }
+  ]
+}
