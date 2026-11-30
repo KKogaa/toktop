@@ -8,6 +8,8 @@ pub mod agy;
 pub mod claude;
 pub mod opencode;
 
+use crate::usage::total_by_model;
+
 /// Which coding-agent harness produced a usage event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -29,12 +31,25 @@ impl Harness {
     }
 }
 
-/// Whether a harness's local data was found on this machine.
+/// Token totals for one model, as reported in the summary.
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelUsage {
+    pub model: String,
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+/// Whether a harness's local data was found on this machine, and what it holds.
 #[derive(Debug, Clone, Serialize)]
 pub struct SourceStatus {
     pub harness: Harness,
     pub status: Status,
     pub paths: Vec<PathBuf>,
+    pub usage: Vec<ModelUsage>,
+    /// Malformed lines and input read failures.
+    pub warnings: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -86,7 +101,31 @@ pub fn detect(roots: &Roots) -> Vec<SourceStatus> {
                 harness,
                 status,
                 paths,
+                usage: Vec::new(),
+                warnings: 0,
             }
         })
         .collect()
+}
+
+/// Detect sources and collect available usage for reports.
+pub fn summarize(roots: &Roots) -> Vec<SourceStatus> {
+    let mut statuses = detect(roots);
+    for source in &mut statuses {
+        if source.harness == Harness::ClaudeCode && source.status == Status::Found {
+            let collected = claude::collect(&source.paths[0]);
+            source.warnings = collected.warnings;
+            source.usage = total_by_model(&collected.events)
+                .into_iter()
+                .map(|(model, totals)| ModelUsage {
+                    model,
+                    input: totals.input,
+                    output: totals.output,
+                    cache_read: totals.cache_read,
+                    cache_write: totals.cache_write,
+                })
+                .collect();
+        }
+    }
+    statuses
 }

@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod sources;
 pub mod tui;
+pub mod usage;
 
 /// Version of the `--json` output. Bump on breaking changes to its shape.
 pub const JSON_SCHEMA_VERSION: u32 = 1;
