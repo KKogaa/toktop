@@ -29,7 +29,8 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/sources/` — one module per harness (`claude.rs`, `agy.rs`, `opencode.rs`) that turns local
   logs into usage events. `mod.rs` holds `Harness`, `Roots` and detection.
 - `src/usage.rs` — `UsageEvent` type and per-model total aggregation.
-- Planned: `src/pricing/`, `src/fleet/`
+- Planned: `src/pricing/`, `src/fleet/` (fleet-models.json, fleet-route state, route preview),
+  `src/cache.rs`.
 - `tests/` — integration tests; fixtures in `tests/fixtures/<harness>/`.
 - `docs/adr/` — decisions; `docs/product/toktop/` — brief and backlog.
 

@@ -34,7 +34,7 @@ pub struct Summary {
 pub fn summary(roots: &Roots) -> Summary {
     Summary {
         schema_version: JSON_SCHEMA_VERSION,
-        harnesses: sources::detect(roots),
+        harnesses: sources::summarize(roots),
     }
 }
 

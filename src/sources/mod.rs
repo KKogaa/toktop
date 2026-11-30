@@ -82,7 +82,7 @@ impl Roots {
     }
 }
 
-/// Detect which harnesses have local data under `roots` and read their usage.
+/// Detect which harnesses have local data under `roots`.
 pub fn detect(roots: &Roots) -> Vec<SourceStatus> {
     Harness::ALL
         .iter()
@@ -97,31 +97,35 @@ pub fn detect(roots: &Roots) -> Vec<SourceStatus> {
             } else {
                 Status::Found
             };
-            let mut usage = Vec::new();
-            let mut warnings = 0;
-            if status == Status::Found {
-                if let Harness::ClaudeCode = harness {
-                    let collected = claude::collect(&paths[0]);
-                    warnings = collected.warnings;
-                    usage = total_by_model(&collected.events)
-                        .into_iter()
-                        .map(|(model, totals)| ModelUsage {
-                            model,
-                            input: totals.input,
-                            output: totals.output,
-                            cache_read: totals.cache_read,
-                            cache_write: totals.cache_write,
-                        })
-                        .collect();
-                }
-            }
             SourceStatus {
                 harness,
                 status,
                 paths,
-                usage,
-                warnings,
+                usage: Vec::new(),
+                warnings: 0,
             }
         })
         .collect()
+}
+
+/// Detect sources and collect available usage for reports.
+pub fn summarize(roots: &Roots) -> Vec<SourceStatus> {
+    let mut statuses = detect(roots);
+    for source in &mut statuses {
+        if source.harness == Harness::ClaudeCode && source.status == Status::Found {
+            let collected = claude::collect(&source.paths[0]);
+            source.warnings = collected.warnings;
+            source.usage = total_by_model(&collected.events)
+                .into_iter()
+                .map(|(model, totals)| ModelUsage {
+                    model,
+                    input: totals.input,
+                    output: totals.output,
+                    cache_read: totals.cache_read,
+                    cache_write: totals.cache_write,
+                })
+                .collect();
+        }
+    }
+    statuses
 }

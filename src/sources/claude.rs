@@ -38,7 +38,9 @@ struct Line {
     #[serde(default)]
     request_id: Option<String>,
     #[serde(default)]
-    message: Option<Message>,
+    cwd: Option<String>,
+    #[serde(default)]
+    message: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -68,7 +70,7 @@ pub fn collect(projects_root: &Path) -> ClaudeUsage {
     let mut usage = ClaudeUsage::default();
     let mut seen: HashSet<DedupKey> = HashSet::new();
     for file in jsonl_files(projects_root, &mut usage.warnings) {
-        read_file(&file, &mut usage, &mut seen);
+        read_file(&file, projects_root, &mut usage, &mut seen);
     }
     usage
 }
@@ -87,21 +89,32 @@ fn jsonl_files(root: &Path, warnings: &mut u64) -> Vec<PathBuf> {
                 continue;
             };
             let path = entry.path();
-            if path.is_dir() {
+            let Ok(file_type) = entry.file_type() else {
+                *warnings += 1;
+                continue;
+            };
+            if file_type.is_dir() {
                 stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "jsonl") {
+            } else if file_type.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
                 files.push(path);
             }
         }
     }
+    files.sort();
     files
 }
 
-fn read_file(path: &Path, usage: &mut ClaudeUsage, seen: &mut HashSet<DedupKey>) {
+fn read_file(
+    path: &Path,
+    projects_root: &Path,
+    usage: &mut ClaudeUsage,
+    seen: &mut HashSet<DedupKey>,
+) {
     let project = path
         .parent()
-        .and_then(Path::file_name)
-        .map(|n| n.to_string_lossy().into_owned())
+        .and_then(|parent| parent.strip_prefix(projects_root).ok())
+        .and_then(|relative| relative.components().next())
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
         .unwrap_or_default();
     let Ok(file) = fs::File::open(path) else {
         usage.warnings += 1;
@@ -119,7 +132,7 @@ fn read_file(path: &Path, usage: &mut ClaudeUsage, seen: &mut HashSet<DedupKey>)
                 break;
             }
         }
-        if line == b"\n" || line == b"\r\n" {
+        if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
         match parse_line(&line, &project) {
@@ -150,19 +163,18 @@ fn parse_line(line: &[u8], project: &str) -> Result<Option<(DedupKey, UsageEvent
         return Ok(None);
     }
     let Some(message) = parsed.message else {
-        return Err(());
-    };
-    // `<synthetic>` entries carry no ids and no real usage; skip them silently.
-    let Some(model) = message.model.filter(|m| m != "<synthetic>") else {
         return Ok(None);
     };
-    // The dedup key is `message.id` + `requestId`; without both, the line cannot
-    // be deduplicated, so treat it as malformed rather than double counting it.
-    let id = message.id.filter(|id| !id.is_empty()).ok_or(())?;
-    let request_id = parsed.request_id.filter(|id| !id.is_empty()).ok_or(())?;
+    let message: Message = serde_json::from_value(message).map_err(|_| ())?;
+    if message.model.as_deref() == Some("<synthetic>") {
+        return Ok(None);
+    }
     let Some(token_usage) = message.usage else {
         return Ok(None);
     };
+    let model = message.model.filter(|model| !model.is_empty()).ok_or(())?;
+    let id = message.id.filter(|id| !id.is_empty()).ok_or(())?;
+    let request_id = parsed.request_id.filter(|id| !id.is_empty()).ok_or(())?;
     Ok(Some((
         DedupKey {
             message_id: id,
@@ -171,7 +183,10 @@ fn parse_line(line: &[u8], project: &str) -> Result<Option<(DedupKey, UsageEvent
         UsageEvent {
             harness: Harness::ClaudeCode,
             model,
-            project: project.to_string(),
+            project: parsed
+                .cwd
+                .filter(|cwd| !cwd.is_empty())
+                .unwrap_or_else(|| project.to_string()),
             session: parsed.session_id.unwrap_or_default(),
             timestamp: parsed.timestamp.unwrap_or_default(),
             input: token_usage.input_tokens,
