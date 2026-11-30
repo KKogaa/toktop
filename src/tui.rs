@@ -23,6 +23,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, roots: &Roots) -> anyhow:
                 let state = match s.status {
                     Status::Found => "found",
                     Status::NotFound => "not found",
+                    Status::UnsupportedSchema => "unsupported schema",
                 };
                 Row::new(vec![s.harness.name().to_string(), state.to_string()])
             });
