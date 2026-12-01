@@ -9,7 +9,7 @@ use crate::usage::parse_timestamp_ms;
 pub fn render(frame: &mut Frame, area: Rect, headroom: &Headroom, now_ms: i64) {
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(" toktop headroom  (h harnesses, q quit) ");
+        .title(" toktop headroom  (h overview, q quit) ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
