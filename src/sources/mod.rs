@@ -193,7 +193,8 @@ pub fn collect(roots: &Roots) -> Vec<CollectedSource> {
         .collect()
 }
 
-fn usage_by_model(events: &[UsageEvent]) -> Vec<ModelUsage> {
+/// Per-model token totals for `events`, sorted by model id.
+pub fn usage_by_model(events: &[UsageEvent]) -> Vec<ModelUsage> {
     total_by_model(events)
         .into_iter()
         .map(|(model, totals)| ModelUsage {
