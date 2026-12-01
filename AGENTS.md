@@ -25,13 +25,17 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/main.rs` — thin binary: parse args, call `cli::run`.
 - `src/lib.rs` — library root; shared by the binary and `tests/`.
 - `src/cli.rs` — clap commands and text/JSON report output.
-- `src/tui.rs` — ratatui dashboard (grow into `src/tui/` with one file per view).
+- `src/tui/` — ratatui dashboard, one file per view (`sources_view.rs`, `headroom.rs`); `mod.rs`
+  runs the loop and switches views (`h` headroom, `q`/Esc quit).
+- `src/fleet/` — read-only fleet-route readers: `models.rs` (fleet-models.json, pools, globs),
+  `state.rs` (fleet-route.json marks); `Headroom::load` gives each allowed model's exhausted/ok
+  state. Paths from `FleetPaths` (`$TOKTOP_FLEET_MODELS`, `$XDG_STATE_HOME`).
 - `src/sources/` — one module per harness (`claude.rs`, `agy.rs`, `opencode.rs`) that turns local
   logs into usage events. `mod.rs` holds `Harness`, `Roots`, detection and `collect` (reads every
   source once; `CollectedSource::status_for_window` filters the collected events per window).
 - `src/usage.rs` — `UsageEvent` type, per-model total aggregation, `Window` (5h/24h/7d/30d/all),
   window filtering and a small RFC3339 timestamp parser (no date crate, keeps MSRV 1.81).
-- Planned: `src/pricing/`, `src/fleet/` (fleet-models.json, fleet-route state, route preview),
+- Planned: `src/pricing/`, route preview in `src/fleet/`,
   `src/cache.rs`.
 - `tests/` — integration tests; fixtures in `tests/fixtures/<harness>/`.
 - `docs/adr/` — decisions; `docs/product/toktop/` — brief and backlog.
