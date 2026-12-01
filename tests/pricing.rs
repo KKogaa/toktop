@@ -88,6 +88,15 @@ fn line_with<'a>(text: &'a str, needle: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no line starting with {needle:?} in:\n{text}"))
 }
 
+/// The `est. cost` and `saved` cells of the row labelled `label`, plus any `*` marker.
+fn cost_cells(text: &str, label: &str) -> Vec<String> {
+    let line = line_with(text, &format!("{label} "));
+    line.split_whitespace()
+        .skip(6)
+        .map(str::to_string)
+        .collect()
+}
+
 #[test]
 fn each_token_kind_is_charged_at_its_own_rate() {
     let opus = builtin_price("claude-opus-5-5").unwrap();
@@ -113,23 +122,16 @@ fn unpriced_models_are_left_out_of_the_estimate() {
 fn report_shows_estimated_cost_per_model_and_window() {
     let text = report_text(Some(Window::All));
 
-    let opus = line_with(&text, "claude-opus-5-5");
-    assert!(opus.ends_with("est. cost     $64.60"), "{opus}");
-    let mystery = line_with(&text, "mystery-model-1");
-    assert!(mystery.ends_with("est. cost        n/a"), "{mystery}");
-
-    let window = line_with(&text, "all");
-    assert!(
-        window.ends_with("est. cost     $65.60 (excludes 1 unpriced)"),
-        "{window}"
-    );
+    assert_eq!(cost_cells(&text, "claude-opus-5-5"), ["$64.60", "$11.40"]);
+    assert_eq!(cost_cells(&text, "mystery-model-1"), ["n/a", "n/a"]);
+    assert_eq!(cost_cells(&text, "all"), ["$65.60", "$11.40", "*"]);
 
     let note = line_with(&text, "note:");
     assert!(note.contains("estimate"), "{note}");
     assert!(note.contains("n/a"), "{note}");
     assert!(note.ends_with("mystery-model-1"), "{note}");
     assert!(
-        !text.contains("$0.00"),
+        !line_with(&text, "mystery-model-1").contains("$0.00"),
         "unpriced must never show $0:\n{text}"
     );
 }
@@ -138,14 +140,13 @@ fn report_shows_estimated_cost_per_model_and_window() {
 fn default_report_prices_every_window_from_its_own_usage() {
     let text = report_text(None);
     for (window, cost) in [
-        ("5h", "est. cost     $64.60"),
-        ("24h", "est. cost     $64.60"),
-        ("7d", "est. cost     $64.60"),
-        ("30d", "est. cost     $65.60"),
-        ("all", "est. cost     $65.60 (excludes 1 unpriced)"),
+        ("5h", vec!["$64.60", "$11.40"]),
+        ("24h", vec!["$64.60", "$11.40"]),
+        ("7d", vec!["$64.60", "$11.40"]),
+        ("30d", vec!["$65.60", "$11.40"]),
+        ("all", vec!["$65.60", "$11.40", "*"]),
     ] {
-        let line = line_with(&text, &format!("{window} "));
-        assert!(line.ends_with(cost), "{window}: {line}");
+        assert_eq!(cost_cells(&text, window), cost, "{window}");
     }
     assert!(
         line_with(&text, "note:").ends_with("mystery-model-1"),
@@ -214,9 +215,6 @@ fn no_note_when_every_model_is_priced() {
     let mut out = Vec::new();
     write_table(&mut out, &report).unwrap();
     let text = String::from_utf8(out).unwrap();
-    assert!(
-        line_with(&text, "all").ends_with("est. cost      $1.00"),
-        "{text}"
-    );
+    assert_eq!(cost_cells(&text, "all"), ["$1.00", "$0.00"]);
     assert!(!text.contains("note:"), "{text}");
 }
