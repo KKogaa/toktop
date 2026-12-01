@@ -193,12 +193,21 @@ fn window_keys_switch_and_cycle_the_window() {
 }
 
 #[test]
-fn window_key_in_headroom_returns_to_the_overview() {
+fn window_key_in_headroom_changes_the_window_and_stays_there() {
     let mut app = App::default();
     assert_eq!(app.apply(Action::ToggleHeadroom), Outcome::Continue);
     assert_eq!(app.view, View::Headroom);
-    app.apply(Action::SelectWindow(Window::D7));
-    assert_eq!(app.view, View::Overview);
+    assert_eq!(
+        app.apply(Action::SelectWindow(Window::D7)),
+        Outcome::Refresh
+    );
+    assert_eq!(app.view, View::Headroom);
+    assert_eq!(app.window, Window::D7);
+    app.apply(Action::NextWindow);
+    assert_eq!((app.view, app.window), (View::Headroom, Window::D30));
+    app.apply(Action::ToggleHeadroom);
+    app.apply(Action::SelectWindow(Window::H5));
+    assert_eq!((app.view, app.window), (View::Overview, Window::H5));
     assert_eq!(app.apply(Action::Quit), Outcome::Quit);
     assert_eq!(action_for(KeyCode::Esc), Some(Action::Quit));
     assert_eq!(action_for(KeyCode::Char('x')), None);
