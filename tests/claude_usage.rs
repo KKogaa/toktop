@@ -302,9 +302,14 @@ fn cli_summary_reports_totals_and_warnings() {
         .unwrap();
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("claude-opus-5-5"));
-    assert!(text.contains("in          110"));
-    assert!(text.contains("cache-w          330"));
+    let opus: Vec<&str> = text
+        .lines()
+        .find(|l| l.trim_start().starts_with("claude-opus-5-5 "))
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    // model, input, output, cache-r, cache-w, cache %, ...
+    assert_eq!(opus[1..6], ["110", "220", "440", "330", "80.0%"], "{text}");
     assert!(text.contains("1 malformed or unreadable input warnings"));
 
     let output = Command::new(env!("CARGO_BIN_EXE_toktop"))

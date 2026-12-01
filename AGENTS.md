@@ -36,8 +36,8 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/usage.rs` — `UsageEvent` type, per-model total aggregation, `Window` (5h/24h/7d/30d/all),
   window filtering and a small RFC3339 timestamp parser (no date crate, keeps MSRV 1.81).
 - `src/pricing/` — built-in price table (`builtin.rs`, one source per entry), model-id lookup and cost estimate.
-- Planned: route preview in `src/fleet/`,
-  `src/cache.rs`.
+- `src/cache.rs` — cache hit ratio, USD saved by cache reads, and which cache fields each harness reports.
+- Planned: route preview in `src/fleet/`.
 - `tests/` — integration tests; fixtures in `tests/fixtures/<harness>/`.
 - `docs/adr/` — decisions; `docs/product/toktop/` — brief and backlog.
 
