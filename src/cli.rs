@@ -100,11 +100,6 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()> {
-    // Harness rows cover the selected window, or all time when every window is listed.
-    let harness_window = match report.windows.as_slice() {
-        [only] => only.window,
-        _ => Window::All,
-    };
     let mut estimate = CostEstimate::default();
     let model_costs: Vec<Vec<Option<f64>>> = report
         .harnesses
@@ -128,7 +123,7 @@ pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()
             w.totals.cache_read,
             w.totals.cache_write
         )?;
-        if w.window == harness_window {
+        if w.window == report.window {
             write!(out, "  est. cost {:>10}", format_usd(estimate.usd))?;
             if !estimate.unpriced.is_empty() {
                 write!(out, " (excludes {} unpriced)", estimate.unpriced.len())?;
