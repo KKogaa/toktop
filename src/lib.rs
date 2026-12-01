@@ -1,6 +1,7 @@
 //! Library entry point so integration tests and the binary share one code path.
 
 pub mod cli;
+pub mod fleet;
 pub mod pricing;
 pub mod sources;
 pub mod tui;
