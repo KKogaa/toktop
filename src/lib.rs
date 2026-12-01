@@ -2,6 +2,7 @@
 
 pub mod cli;
 pub mod fleet;
+pub mod pricing;
 pub mod sources;
 pub mod tui;
 pub mod usage;

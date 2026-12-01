@@ -21,7 +21,8 @@ stdout holds exactly one JSON document; errors go to stderr with a non-zero exit
 are objects `{input, output, cache_read, cache_write}`.
 - `schema_version`: bumped on breaking changes to this shape (currently `1`).
 - `window`: the window `harnesses` covers: the `--window` value, else `all`.
-- `windows[]`: `{window, totals}` across all harnesses; every window, or only `--window`.
+- `windows[]`: `{window, totals, usage}` across all harnesses; every window, or only `--window`.
+  `usage[]` holds per-model totals inside that window, same shape as `harnesses[].usage`.
 - `harnesses[]`: one entry per harness (`claude-code`, `agy`, `opencode`), always present:
   - `status`: `found`, `not_found` or `unsupported_schema` (with a `hint`).
   - `paths`: data locations read.
@@ -31,7 +32,9 @@ are objects `{input, output, cache_read, cache_write}`.
 
 ## Status
 Early: `summary` counts Claude Code, agy and OpenCode tokens per harness and model, and totals
-them per time window (5h, 24h, 7d, 30d, all). Features land story by story from
+them per time window (5h, 24h, 7d, 30d, all). The text report adds an estimated USD cost from
+built-in list prices (`src/pricing/`); models with no known price show `n/a` and are left out
+of the totals. Features land story by story from
 the [toktop project board](https://github.com/users/KKogaa/projects).
 
 ## Docs
