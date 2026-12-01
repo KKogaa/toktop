@@ -50,6 +50,9 @@ pub struct SourceStatus {
     pub usage: Vec<ModelUsage>,
     /// Malformed lines and input read failures.
     pub warnings: u64,
+    /// Hint shown when a source cannot be read (for example, an unsupported schema).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -57,6 +60,7 @@ pub struct SourceStatus {
 pub enum Status {
     Found,
     NotFound,
+    UnsupportedSchema,
 }
 
 /// Paths toktop reads, rooted at a home directory so tests can point at fixtures.
@@ -103,6 +107,7 @@ pub fn detect(roots: &Roots) -> Vec<SourceStatus> {
                 paths,
                 usage: Vec::new(),
                 warnings: 0,
+                hint: None,
             }
         })
         .collect()
@@ -126,7 +131,16 @@ pub fn summarize(roots: &Roots) -> Vec<SourceStatus> {
                 source.warnings = collected.warnings;
                 source.usage = usage_by_model(&collected.events);
             }
-            Harness::Opencode => {}
+            Harness::Opencode => {
+                let collected = opencode::collect_all(&source.paths);
+                source.warnings = collected.warnings;
+                if let Some(hint) = collected.unsupported_schema {
+                    source.status = Status::UnsupportedSchema;
+                    source.hint = Some(hint);
+                } else {
+                    source.usage = usage_by_model(&collected.events);
+                }
+            }
         }
     }
     statuses
