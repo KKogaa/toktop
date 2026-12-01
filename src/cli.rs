@@ -61,8 +61,12 @@ fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()> {
         let state = match h.status {
             Status::Found => "found",
             Status::NotFound => "not found",
+            Status::UnsupportedSchema => "unsupported schema",
         };
         writeln!(out, "{:<12} {}", h.harness.name(), state)?;
+        if let Some(hint) = &h.hint {
+            writeln!(out, "  hint: {hint}")?;
+        }
         for u in &h.usage {
             writeln!(
                 out,

@@ -1,0 +1,20 @@
+{
+  "role": "assistant",
+  "providerID": "anthropic",
+  "modelID": "anthropic/claude-sonnet-4",
+  "path": {
+    "cwd": "/workspace/beta"
+  },
+  "time": {
+    "created": 1793530800000
+  },
+  "tokens": {
+    "input": 50,
+    "output": 15,
+    "reasoning": 5,
+    "cache": {
+      "read": 80,
+      "write": 10
+    }
+  }
+}
