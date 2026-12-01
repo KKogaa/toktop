@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use crate::sources::{self, Roots, SourceStatus, Status};
+use crate::usage::{event_in_window, now_ms, UsageTotals, Window};
 use crate::JSON_SCHEMA_VERSION;
 
 #[derive(Debug, Parser)]
@@ -22,19 +23,58 @@ pub enum Command {
         /// Print machine-readable JSON instead of a table.
         #[arg(long)]
         json: bool,
+        /// Limit report to one time window (5h, 24h, 7d, 30d, all).
+        #[arg(long)]
+        window: Option<Window>,
     },
+}
+
+/// Token totals for one time window across all harnesses.
+#[derive(Debug, Clone, Serialize)]
+pub struct WindowSummary {
+    pub window: Window,
+    pub totals: UsageTotals,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Summary {
     pub schema_version: u32,
+    /// Per-harness usage for the selected window (all-time when none is selected).
     pub harnesses: Vec<SourceStatus>,
+    pub windows: Vec<WindowSummary>,
 }
 
 pub fn summary(roots: &Roots) -> Summary {
+    summary_at(roots, None, now_ms())
+}
+
+/// Build the report as of `now_ms`, for one window or, with `None`, every window.
+pub fn summary_at(roots: &Roots, window: Option<Window>, now_ms: i64) -> Summary {
+    let collected = sources::collect(roots);
+    let selected: &[Window] = match &window {
+        Some(w) => std::slice::from_ref(w),
+        None => &Window::ALL,
+    };
+    let windows = selected
+        .iter()
+        .map(|&w| {
+            let mut totals = UsageTotals::default();
+            collected
+                .iter()
+                .flat_map(|src| &src.events)
+                .filter(|event| event_in_window(event, w, now_ms))
+                .for_each(|event| totals.add_event(event));
+            WindowSummary { window: w, totals }
+        })
+        .collect();
+    let harness_window = window.unwrap_or(Window::All);
     Summary {
         schema_version: JSON_SCHEMA_VERSION,
-        harnesses: sources::summarize(roots),
+        harnesses: collected
+            .iter()
+            .map(|src| src.status_for_window(harness_window, now_ms))
+            .collect(),
+        windows,
     }
 }
 
@@ -42,8 +82,8 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     let roots = Roots::from_env()?;
     match cli.command {
         None => crate::tui::run(&roots),
-        Some(Command::Summary { json }) => {
-            let report = summary(&roots);
+        Some(Command::Summary { json, window }) => {
+            let report = summary_at(&roots, window, now_ms());
             let mut out = std::io::stdout().lock();
             if json {
                 serde_json::to_writer_pretty(&mut out, &report)?;
@@ -56,7 +96,19 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     }
 }
 
-fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()> {
+pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()> {
+    writeln!(out, "window")?;
+    for w in &report.windows {
+        writeln!(
+            out,
+            "  {:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}",
+            w.window.name(),
+            w.totals.input,
+            w.totals.output,
+            w.totals.cache_read,
+            w.totals.cache_write
+        )?;
+    }
     for h in &report.harnesses {
         let state = match h.status {
             Status::Found => "found",

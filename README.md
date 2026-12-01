@@ -9,14 +9,16 @@ Personal tool, Linux only, fully offline.
 ## Run it
 ```bash
 cargo run                       # live dashboard (q to quit)
-cargo run -- summary            # text report
+cargo run -- summary            # text report: totals for 5h, 24h, 7d, 30d and all time
+cargo run -- summary --window 5h  # one window only (5h, 24h, 7d, 30d, all)
 cargo run -- summary --json     # JSON for scripts
 cargo install --path . --locked # install the binary
 ```
 All commands are in the [AGENTS.md](AGENTS.md#commands) table.
 
 ## Status
-Walking skeleton: detects which harnesses have local data. Features land story by story from
+Early: `summary` counts Claude Code, agy and OpenCode tokens per harness and model, and totals
+them per time window (5h, 24h, 7d, 30d, all). Features land story by story from
 the [toktop project board](https://github.com/users/KKogaa/projects).
 
 ## Docs
