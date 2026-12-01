@@ -1,13 +1,14 @@
 //! Command-line interface: `toktop` opens the dashboard, subcommands print reports.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
-use crate::pricing::CostEstimate;
+use crate::pricing::{builtin_price, CostEstimate};
 use crate::sources::{self, ModelUsage, Roots, SourceStatus, Status};
-use crate::usage::{event_in_window, now_ms, UsageTotals, Window};
+use crate::usage::{event_in_window, now_ms, UsageEvent, UsageTotals, Window};
 use crate::JSON_SCHEMA_VERSION;
 
 #[derive(Debug, Parser)]
@@ -35,6 +36,8 @@ pub enum Command {
 pub struct WindowSummary {
     pub window: Window,
     pub totals: UsageTotals,
+    /// Per-model totals inside this window, across all harnesses.
+    pub usage: Vec<ModelUsage>,
 }
 
 #[derive(Debug, Serialize)]
@@ -60,13 +63,19 @@ pub fn summary_at(roots: &Roots, window: Option<Window>, now_ms: i64) -> Summary
     let windows = selected
         .iter()
         .map(|&w| {
-            let mut totals = UsageTotals::default();
-            collected
+            let events: Vec<UsageEvent> = collected
                 .iter()
                 .flat_map(|src| &src.events)
                 .filter(|event| event_in_window(event, w, now_ms))
-                .for_each(|event| totals.add_event(event));
-            WindowSummary { window: w, totals }
+                .cloned()
+                .collect();
+            let mut totals = UsageTotals::default();
+            events.iter().for_each(|event| totals.add_event(event));
+            WindowSummary {
+                window: w,
+                totals,
+                usage: sources::usage_by_model(&events),
+            }
         })
         .collect();
     let harness_window = window.unwrap_or(Window::All);
@@ -100,38 +109,31 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()> {
-    let mut estimate = CostEstimate::default();
-    let model_costs: Vec<Vec<Option<f64>>> = report
-        .harnesses
-        .iter()
-        .map(|h| {
-            h.usage
-                .iter()
-                .map(|u| estimate.add(&u.model, &model_totals(u)))
-                .collect()
-        })
-        .collect();
+    let mut unpriced = BTreeSet::new();
 
     writeln!(out, "window")?;
     for w in &report.windows {
+        let mut estimate = CostEstimate::default();
+        for u in &w.usage {
+            estimate.add(&u.model, &model_totals(u));
+        }
         write!(
             out,
-            "  {:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}",
+            "  {:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}  est. cost {:>10}",
             w.window.name(),
             w.totals.input,
             w.totals.output,
             w.totals.cache_read,
-            w.totals.cache_write
+            w.totals.cache_write,
+            format_usd(estimate.usd)
         )?;
-        if w.window == report.window {
-            write!(out, "  est. cost {:>10}", format_usd(estimate.usd))?;
-            if !estimate.unpriced.is_empty() {
-                write!(out, " (excludes {} unpriced)", estimate.unpriced.len())?;
-            }
+        if !estimate.unpriced.is_empty() {
+            write!(out, " (excludes {} unpriced)", estimate.unpriced.len())?;
         }
         writeln!(out)?;
+        unpriced.extend(estimate.unpriced);
     }
-    for (h, costs) in report.harnesses.iter().zip(&model_costs) {
+    for h in &report.harnesses {
         let state = match h.status {
             Status::Found => "found",
             Status::NotFound => "not found",
@@ -141,7 +143,11 @@ pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()
         if let Some(hint) = &h.hint {
             writeln!(out, "  hint: {hint}")?;
         }
-        for (u, cost) in h.usage.iter().zip(costs) {
+        for u in &h.usage {
+            let cost = builtin_price(&u.model).map(|price| price.cost_usd(&model_totals(u)));
+            if cost.is_none() {
+                unpriced.insert(u.model.clone());
+            }
             writeln!(
                 out,
                 "  {:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}  est. cost {:>10}",
@@ -161,8 +167,8 @@ pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()
             )?;
         }
     }
-    if !estimate.unpriced.is_empty() {
-        let models: Vec<&str> = estimate.unpriced.iter().map(String::as_str).collect();
+    if !unpriced.is_empty() {
+        let models: Vec<&str> = unpriced.iter().map(String::as_str).collect();
         writeln!(
             out,
             "note: est. cost is an estimate from built-in list prices; n/a = no known price, excluded from totals: {}",

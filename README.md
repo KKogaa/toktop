@@ -21,7 +21,8 @@ stdout holds exactly one JSON document; errors go to stderr with a non-zero exit
 are objects `{input, output, cache_read, cache_write}`.
 - `schema_version`: bumped on breaking changes to this shape (currently `1`).
 - `window`: the window `harnesses` covers: the `--window` value, else `all`.
-- `windows[]`: `{window, totals}` across all harnesses; every window, or only `--window`.
+- `windows[]`: `{window, totals, usage}` across all harnesses; every window, or only `--window`.
+  `usage[]` holds per-model totals inside that window, same shape as `harnesses[].usage`.
 - `harnesses[]`: one entry per harness (`claude-code`, `agy`, `opencode`), always present:
   - `status`: `found`, `not_found` or `unsupported_schema` (with a `hint`).
   - `paths`: data locations read.
