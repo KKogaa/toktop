@@ -1,0 +1,123 @@
+//! fleet-route integration: which models the router considers exhausted (ADR 0003).
+//! Read-only: changes go through `fleet-route mark`, never through toktop.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+pub mod models;
+pub mod state;
+
+pub use models::FleetModels;
+pub use state::{Mark, RouteState, Until};
+
+use crate::sources::Roots;
+
+/// Where fleet-route's two files live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FleetPaths {
+    pub models: PathBuf,
+    pub state: PathBuf,
+}
+
+impl FleetPaths {
+    /// Resolve from the process environment (`$TOKTOP_FLEET_MODELS`, `$XDG_STATE_HOME`).
+    pub fn from_env(roots: &Roots) -> Self {
+        Self::resolve(
+            roots,
+            std::env::var_os("TOKTOP_FLEET_MODELS"),
+            std::env::var_os("XDG_STATE_HOME"),
+        )
+    }
+
+    /// Resolve against `roots.home`, with explicit overrides for the two env variables.
+    pub fn resolve(
+        roots: &Roots,
+        fleet_models: Option<OsString>,
+        xdg_state_home: Option<OsString>,
+    ) -> Self {
+        let non_empty = |v: Option<OsString>| v.filter(|v| !v.is_empty()).map(PathBuf::from);
+        let models = non_empty(fleet_models)
+            .unwrap_or_else(|| roots.home.join(".aiglobal/fleet-models.json"));
+        let state = non_empty(xdg_state_home)
+            .unwrap_or_else(|| roots.home.join(".local/state"))
+            .join("dotagents/fleet-route.json");
+        Self { models, state }
+    }
+}
+
+/// Whether fleet-route will route to a model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Availability {
+    Ok,
+    /// Blocked by the active mark stored under `key` (`opencode` or `agy:gemini`).
+    Exhausted {
+        key: String,
+        mark: Mark,
+    },
+}
+
+/// One allowed model (as written in fleet-models.json, possibly a glob) and its state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelHeadroom {
+    pub harness: String,
+    pub model: String,
+    pub availability: Availability,
+}
+
+/// Everything the headroom view shows, read fresh from disk.
+#[derive(Debug, Clone, Default)]
+pub struct Headroom {
+    pub models: Vec<ModelHeadroom>,
+    /// One-line problems reading either file.
+    pub notices: Vec<String>,
+}
+
+impl Headroom {
+    /// Read both files and work out each allowed model's state at `now_ms`.
+    pub fn load(paths: &FleetPaths, now_ms: i64) -> Self {
+        let mut notices = Vec::new();
+        let models = FleetModels::load(&paths.models).unwrap_or_else(|e| {
+            notices.push(format!("{e:#}; no models to show"));
+            FleetModels::default()
+        });
+        let load = RouteState::load(&paths.state);
+        notices.extend(load.notice);
+        Self {
+            models: headroom(&models, &load.state, now_ms),
+            notices,
+        }
+    }
+}
+
+/// Each allowed model's availability. A harness mark covers all its models; a pool mark
+/// covers only the models in that pool. The harness mark wins when both are active.
+pub fn headroom(models: &FleetModels, state: &RouteState, now_ms: i64) -> Vec<ModelHeadroom> {
+    let active = |key: &str| {
+        state
+            .marks
+            .get(key)
+            .filter(|m| m.is_active(now_ms))
+            .map(|m| Availability::Exhausted {
+                key: key.to_owned(),
+                mark: m.clone(),
+            })
+    };
+    models
+        .allowed
+        .iter()
+        .flat_map(|(harness, globs)| globs.iter().map(move |model| (harness, model)))
+        .map(|(harness, model)| {
+            let availability = active(harness)
+                .or_else(|| {
+                    let pool = models.pool_of(harness, model)?;
+                    active(&format!("{harness}:{pool}"))
+                })
+                .unwrap_or(Availability::Ok);
+            ModelHeadroom {
+                harness: harness.clone(),
+                model: model.clone(),
+                availability,
+            }
+        })
+        .collect()
+}
