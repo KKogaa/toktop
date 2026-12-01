@@ -8,7 +8,7 @@ pub mod agy;
 pub mod claude;
 pub mod opencode;
 
-use crate::usage::{total_by_model, UsageEvent};
+use crate::usage::{filter_window, total_by_model, UsageEvent, Window};
 
 /// Which coding-agent harness produced a usage event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -53,6 +53,37 @@ pub struct SourceStatus {
     /// Hint shown when a source cannot be read (for example, an unsupported schema).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+}
+
+/// Raw usage events and metadata collected from one harness in a single pass.
+#[derive(Debug, Clone)]
+pub struct CollectedSource {
+    pub harness: Harness,
+    pub status: Status,
+    pub paths: Vec<PathBuf>,
+    pub events: Vec<UsageEvent>,
+    pub warnings: u64,
+    pub hint: Option<String>,
+}
+
+impl CollectedSource {
+    /// Build a `SourceStatus` aggregating only the events inside `window`.
+    pub fn status_for_window(&self, window: Window, now_ms: i64) -> SourceStatus {
+        let usage = if self.status == Status::Found {
+            let filtered = filter_window(&self.events, window, now_ms);
+            usage_by_model(&filtered)
+        } else {
+            Vec::new()
+        };
+        SourceStatus {
+            harness: self.harness,
+            status: self.status,
+            paths: self.paths.clone(),
+            usage,
+            warnings: self.warnings,
+            hint: self.hint.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -113,37 +144,47 @@ pub fn detect(roots: &Roots) -> Vec<SourceStatus> {
         .collect()
 }
 
-/// Detect sources and collect available usage for reports.
-pub fn summarize(roots: &Roots) -> Vec<SourceStatus> {
-    let mut statuses = detect(roots);
-    for source in &mut statuses {
-        if source.status != Status::Found {
-            continue;
-        }
-        match source.harness {
-            Harness::ClaudeCode => {
-                let collected = claude::collect(&source.paths[0]);
-                source.warnings = collected.warnings;
-                source.usage = usage_by_model(&collected.events);
+/// Detect sources and collect raw usage events once per harness.
+pub fn collect(roots: &Roots) -> Vec<CollectedSource> {
+    detect(roots)
+        .into_iter()
+        .map(|source| {
+            let mut collected = CollectedSource {
+                harness: source.harness,
+                status: source.status,
+                paths: source.paths,
+                events: Vec::new(),
+                warnings: 0,
+                hint: None,
+            };
+            if collected.status != Status::Found {
+                return collected;
             }
-            Harness::Agy => {
-                let collected = agy::collect_all(&source.paths);
-                source.warnings = collected.warnings;
-                source.usage = usage_by_model(&collected.events);
-            }
-            Harness::Opencode => {
-                let collected = opencode::collect_all(&source.paths);
-                source.warnings = collected.warnings;
-                if let Some(hint) = collected.unsupported_schema {
-                    source.status = Status::UnsupportedSchema;
-                    source.hint = Some(hint);
-                } else {
-                    source.usage = usage_by_model(&collected.events);
+            match collected.harness {
+                Harness::ClaudeCode => {
+                    let result = claude::collect(&collected.paths[0]);
+                    collected.warnings = result.warnings;
+                    collected.events = result.events;
+                }
+                Harness::Agy => {
+                    let result = agy::collect_all(&collected.paths);
+                    collected.warnings = result.warnings;
+                    collected.events = result.events;
+                }
+                Harness::Opencode => {
+                    let result = opencode::collect_all(&collected.paths);
+                    collected.warnings = result.warnings;
+                    if let Some(hint) = result.unsupported_schema {
+                        collected.status = Status::UnsupportedSchema;
+                        collected.hint = Some(hint);
+                    } else {
+                        collected.events = result.events;
+                    }
                 }
             }
-        }
-    }
-    statuses
+            collected
+        })
+        .collect()
 }
 
 fn usage_by_model(events: &[UsageEvent]) -> Vec<ModelUsage> {
