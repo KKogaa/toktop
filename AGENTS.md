@@ -31,7 +31,8 @@ clippy, test and release build on every PR and on pushes to `main`.
   source once; `CollectedSource::status_for_window` filters the collected events per window).
 - `src/usage.rs` — `UsageEvent` type, per-model total aggregation, `Window` (5h/24h/7d/30d/all),
   window filtering and a small RFC3339 timestamp parser (no date crate, keeps MSRV 1.81).
-- Planned: `src/pricing/`, `src/fleet/` (fleet-models.json, fleet-route state, route preview),
+- `src/pricing/` — built-in price table (`builtin.rs`, one source per entry), model-id lookup and cost estimate.
+- Planned: `src/fleet/` (fleet-models.json, fleet-route state, route preview),
   `src/cache.rs`.
 - `tests/` — integration tests; fixtures in `tests/fixtures/<harness>/`.
 - `docs/adr/` — decisions; `docs/product/toktop/` — brief and backlog.

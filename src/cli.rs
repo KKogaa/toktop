@@ -5,7 +5,8 @@ use std::io::Write;
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
-use crate::sources::{self, Roots, SourceStatus, Status};
+use crate::pricing::CostEstimate;
+use crate::sources::{self, ModelUsage, Roots, SourceStatus, Status};
 use crate::usage::{event_in_window, now_ms, UsageTotals, Window};
 use crate::JSON_SCHEMA_VERSION;
 
@@ -97,9 +98,26 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()> {
+    // Harness rows cover the selected window, or all time when every window is listed.
+    let harness_window = match report.windows.as_slice() {
+        [only] => only.window,
+        _ => Window::All,
+    };
+    let mut estimate = CostEstimate::default();
+    let model_costs: Vec<Vec<Option<f64>>> = report
+        .harnesses
+        .iter()
+        .map(|h| {
+            h.usage
+                .iter()
+                .map(|u| estimate.add(&u.model, &model_totals(u)))
+                .collect()
+        })
+        .collect();
+
     writeln!(out, "window")?;
     for w in &report.windows {
-        writeln!(
+        write!(
             out,
             "  {:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}",
             w.window.name(),
@@ -108,8 +126,15 @@ pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()
             w.totals.cache_read,
             w.totals.cache_write
         )?;
+        if w.window == harness_window {
+            write!(out, "  est. cost {:>10}", format_usd(estimate.usd))?;
+            if !estimate.unpriced.is_empty() {
+                write!(out, " (excludes {} unpriced)", estimate.unpriced.len())?;
+            }
+        }
+        writeln!(out)?;
     }
-    for h in &report.harnesses {
+    for (h, costs) in report.harnesses.iter().zip(&model_costs) {
         let state = match h.status {
             Status::Found => "found",
             Status::NotFound => "not found",
@@ -119,11 +144,16 @@ pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()
         if let Some(hint) = &h.hint {
             writeln!(out, "  hint: {hint}")?;
         }
-        for u in &h.usage {
+        for (u, cost) in h.usage.iter().zip(costs) {
             writeln!(
                 out,
-                "  {:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}",
-                u.model, u.input, u.output, u.cache_read, u.cache_write
+                "  {:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}  est. cost {:>10}",
+                u.model,
+                u.input,
+                u.output,
+                u.cache_read,
+                u.cache_write,
+                cost.map_or_else(|| "n/a".to_string(), format_usd)
             )?;
         }
         if h.warnings > 0 {
@@ -134,5 +164,26 @@ pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()
             )?;
         }
     }
+    if !estimate.unpriced.is_empty() {
+        let models: Vec<&str> = estimate.unpriced.iter().map(String::as_str).collect();
+        writeln!(
+            out,
+            "note: est. cost is an estimate from built-in list prices; n/a = no known price, excluded from totals: {}",
+            models.join(", ")
+        )?;
+    }
     Ok(())
+}
+
+fn model_totals(u: &ModelUsage) -> UsageTotals {
+    UsageTotals {
+        input: u.input,
+        output: u.output,
+        cache_read: u.cache_read,
+        cache_write: u.cache_write,
+    }
+}
+
+fn format_usd(usd: f64) -> String {
+    format!("${usd:.2}")
 }
