@@ -3,6 +3,7 @@
 use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, Wrap};
 
+use crate::pricing::{config_path, Prices};
 use crate::sources::{CollectedSource, Harness, Roots, Status};
 use crate::usage::{UsageTotals, Window};
 
@@ -118,6 +119,18 @@ pub fn render(
     let [tabs_area, body_area] =
         Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(inner);
     frame.render_widget(Paragraph::new(window_tabs(window)), tabs_area);
+
+    // Re-read on every redraw, like the headroom view, so a fixed file shows up at once.
+    let (_, notice) = Prices::load_or_builtin(&config_path(roots));
+    let body_area = match notice {
+        Some(notice) => {
+            let [body, notice_area] =
+                Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body_area);
+            frame.render_widget(Paragraph::new(Span::from(notice).yellow()), notice_area);
+            body
+        }
+        None => body_area,
+    };
 
     match collected {
         None => frame.render_widget(Paragraph::new("collecting usage..."), body_area),

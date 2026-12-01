@@ -30,10 +30,30 @@ are objects `{input, output, cache_read, cache_write}`.
   - `usage[]`: per-model totals for `window`: `{model, input, output, cache_read, cache_write}`.
   - `warnings`: count of malformed lines and unreadable inputs (never printed to stdout).
 
+### Prices: `pricing.toml`
+Add or override prices in `~/.config/toktop/pricing.toml` (`$XDG_CONFIG_HOME/toktop/pricing.toml`
+when set). Each `[[price]]` takes a `model` glob and all four rates in USD per million tokens:
+```toml
+[[price]]
+model = "gemini-4-neon-*"   # prices gemini-4-neon-preview, gemini-4-neon-high, ...
+input = 1.25
+output = 10.0
+cache_read = 0.125
+cache_write = 1.5
+```
+- `*` matches any run of characters, `?` one character. Like the built-in table, a pattern also
+  covers ids that add a non-version `-suffix` (`claude-opus-5-5` covers `claude-opus-5-5-high`,
+  not `claude-opus-5-6`), and an `anthropic/` prefix is ignored.
+- A matching entry always beats the built-in price. Among entries, the one with the most
+  literal (non-wildcard) characters wins, then the longer pattern, then the later entry.
+- A missing file is fine. A broken one (bad syntax, unknown key, missing or negative rate) is
+  reported as `path:line: error` (on stderr for `summary`, at the bottom of the dashboard) and
+  toktop falls back to built-in prices.
+
 ## Status
 Early: `summary` counts Claude Code, agy and OpenCode tokens per harness and model, and totals
 them per time window (5h, 24h, 7d, 30d, all). The text report adds an estimated USD cost from
-built-in list prices (`src/pricing/`); models with no known price show `n/a` and are left out
+built-in list prices (`src/pricing/`), overridden by [`pricing.toml`](#prices-pricingtoml); models with no known price show `n/a` and are left out
 of the totals (marked `*`). It also shows the cache hit ratio (`cache %` = cache-r / (input +
 cache-r)) and the estimated USD `saved` by cache reads (cache-r x (input price - cache-read
 price)) per model, per harness total and per window; a cache field a harness never reports

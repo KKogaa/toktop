@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use toktop::cli::{summary_at, write_table, Summary};
-use toktop::pricing::{builtin_price, CostEstimate};
+use toktop::pricing::{builtin_price, CostEstimate, Prices};
 use toktop::sources::Roots;
 use toktop::usage::{UsageTotals, Window};
 
@@ -78,7 +78,7 @@ fn report(window: Option<Window>) -> Summary {
 fn report_text(window: Option<Window>) -> String {
     let report = report(window);
     let mut out = Vec::new();
-    write_table(&mut out, &report).unwrap();
+    write_table(&mut out, &report, &Prices::builtin()).unwrap();
     String::from_utf8(out).unwrap()
 }
 
@@ -110,8 +110,16 @@ fn each_token_kind_is_charged_at_its_own_rate() {
 #[test]
 fn unpriced_models_are_left_out_of_the_estimate() {
     let mut estimate = CostEstimate::default();
-    let priced = estimate.add("claude-sonnet-4-6", &tokens(1_000_000, 0, 0, 0));
-    let unpriced = estimate.add("zai-coding-plan/glm-4.5", &tokens(1_000_000, 0, 0, 0));
+    let priced = estimate.add(
+        &Prices::builtin(),
+        "claude-sonnet-4-6",
+        &tokens(1_000_000, 0, 0, 0),
+    );
+    let unpriced = estimate.add(
+        &Prices::builtin(),
+        "zai-coding-plan/glm-4.5",
+        &tokens(1_000_000, 0, 0, 0),
+    );
     assert_eq!(priced, Some(3.0));
     assert_eq!(unpriced, None);
     assert_eq!(estimate.usd, 3.0);
@@ -213,7 +221,7 @@ fn no_note_when_every_model_is_priced() {
         NOW_MS,
     );
     let mut out = Vec::new();
-    write_table(&mut out, &report).unwrap();
+    write_table(&mut out, &report, &Prices::builtin()).unwrap();
     let text = String::from_utf8(out).unwrap();
     assert_eq!(cost_cells(&text, "all"), ["$1.00", "$0.00"]);
     assert!(!text.contains("note:"), "{text}");

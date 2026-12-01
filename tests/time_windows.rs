@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use rusqlite::Connection;
 use toktop::cli::{summary_at, write_table};
+use toktop::pricing::Prices;
 use toktop::sources::{Harness, Roots};
 use toktop::usage::{
     event_in_window, filter_window, now_ms, parse_timestamp_ms, UsageEvent, UsageTotals, Window,
@@ -367,7 +368,7 @@ fn summary_at_aggregates_all_five_windows_and_single_window_across_harnesses() {
         assert_eq!(single.windows[0].totals, full.windows[idx].totals);
 
         let mut buf = Vec::new();
-        write_table(&mut buf, &single).unwrap();
+        write_table(&mut buf, &single, &Prices::builtin()).unwrap();
         let text = String::from_utf8(buf).unwrap();
         assert!(text.contains(&format!("  {:<18}", window.name())));
     }
@@ -426,7 +427,7 @@ fn empty_windows_display_zero_instead_of_being_omitted() {
     assert_eq!(report.windows[4].totals.input, 99);
 
     let mut buf = Vec::new();
-    write_table(&mut buf, &report).unwrap();
+    write_table(&mut buf, &report, &Prices::builtin()).unwrap();
     let text = String::from_utf8(buf).unwrap();
     for name in ["5h", "24h", "7d", "30d"] {
         let row = text
