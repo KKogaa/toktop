@@ -8,7 +8,7 @@ pub mod agy;
 pub mod claude;
 pub mod opencode;
 
-use crate::usage::{filter_window, total_by_model, UsageEvent, Window};
+use crate::usage::{filter_window, total_by_model, UsageEvent, UsageTotals, Window};
 
 /// Which coding-agent harness produced a usage event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -48,6 +48,8 @@ pub struct SourceStatus {
     pub status: Status,
     pub paths: Vec<PathBuf>,
     pub usage: Vec<ModelUsage>,
+    /// Sum of `usage` across models; zero when the harness is not found.
+    pub totals: UsageTotals,
     /// Malformed lines and input read failures.
     pub warnings: u64,
     /// Hint shown when a source cannot be read (for example, an unsupported schema).
@@ -69,8 +71,10 @@ pub struct CollectedSource {
 impl CollectedSource {
     /// Build a `SourceStatus` aggregating only the events inside `window`.
     pub fn status_for_window(&self, window: Window, now_ms: i64) -> SourceStatus {
+        let mut totals = UsageTotals::default();
         let usage = if self.status == Status::Found {
             let filtered = filter_window(&self.events, window, now_ms);
+            filtered.iter().for_each(|event| totals.add_event(event));
             usage_by_model(&filtered)
         } else {
             Vec::new()
@@ -80,6 +84,7 @@ impl CollectedSource {
             status: self.status,
             paths: self.paths.clone(),
             usage,
+            totals,
             warnings: self.warnings,
             hint: self.hint.clone(),
         }
@@ -137,6 +142,7 @@ pub fn detect(roots: &Roots) -> Vec<SourceStatus> {
                 status,
                 paths,
                 usage: Vec::new(),
+                totals: UsageTotals::default(),
                 warnings: 0,
                 hint: None,
             }

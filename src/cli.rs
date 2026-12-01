@@ -39,7 +39,8 @@ pub struct WindowSummary {
 #[derive(Debug, Serialize)]
 pub struct Summary {
     pub schema_version: u32,
-    /// Per-harness usage for the selected window (all-time when none is selected).
+    /// Window that `harnesses` covers: the `--window` value, or `all` when none is given.
+    pub window: Window,
     pub harnesses: Vec<SourceStatus>,
     pub windows: Vec<WindowSummary>,
 }
@@ -70,6 +71,7 @@ pub fn summary_at(roots: &Roots, window: Option<Window>, now_ms: i64) -> Summary
     let harness_window = window.unwrap_or(Window::All);
     Summary {
         schema_version: JSON_SCHEMA_VERSION,
+        window: harness_window,
         harnesses: collected
             .iter()
             .map(|src| src.status_for_window(harness_window, now_ms))
