@@ -34,7 +34,10 @@ are objects `{input, output, cache_read, cache_write}`.
 Early: `summary` counts Claude Code, agy and OpenCode tokens per harness and model, and totals
 them per time window (5h, 24h, 7d, 30d, all). The text report adds an estimated USD cost from
 built-in list prices (`src/pricing/`); models with no known price show `n/a` and are left out
-of the totals. Features land story by story from
+of the totals (marked `*`). It also shows the cache hit ratio (`cache %` = cache-r / (input +
+cache-r)) and the estimated USD `saved` by cache reads (cache-r x (input price - cache-read
+price)) per model, per harness total and per window; a cache field a harness never reports
+(agy has no cache-write) shows `n/a`, not `0`. Features land story by story from
 the [toktop project board](https://github.com/users/KKogaa/projects).
 
 ## Docs

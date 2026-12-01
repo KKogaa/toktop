@@ -6,8 +6,9 @@ use std::io::Write;
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
+use crate::cache::{hit_ratio, model_saved_usd, saved_usd, CacheFields};
 use crate::pricing::{builtin_price, CostEstimate};
-use crate::sources::{self, ModelUsage, Roots, SourceStatus, Status};
+use crate::sources::{self, Harness, ModelUsage, Roots, SourceStatus, Status};
 use crate::usage::{event_in_window, now_ms, UsageEvent, UsageTotals, Window};
 use crate::JSON_SCHEMA_VERSION;
 
@@ -108,30 +109,122 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     }
 }
 
+const LABEL_WIDTH: usize = 30;
+const COLUMNS: [(&str, usize); 7] = [
+    ("input", 12),
+    ("output", 10),
+    ("cache-r", 12),
+    ("cache-w", 12),
+    ("cache %", 7),
+    ("est. cost", 10),
+    ("saved", 10),
+];
+
+/// One table row: tokens plus estimates. Totals rows sum priced models only.
+struct Row {
+    totals: UsageTotals,
+    fields: CacheFields,
+    cost: Option<f64>,
+    saved: Option<f64>,
+    /// A totals row that leaves out models with no known price.
+    excludes_unpriced: bool,
+}
+
+impl Row {
+    fn model(u: &ModelUsage, fields: CacheFields) -> Self {
+        let totals = model_totals(u);
+        let price = builtin_price(&u.model);
+        Row {
+            totals,
+            fields,
+            cost: price.map(|p| p.cost_usd(&totals)),
+            saved: price.map(|p| saved_usd(&p, &totals)),
+            excludes_unpriced: false,
+        }
+    }
+
+    fn total(totals: UsageTotals, usage: &[ModelUsage], fields: CacheFields) -> Self {
+        let mut estimate = CostEstimate::default();
+        let mut saved = 0.0;
+        for u in usage {
+            let model = model_totals(u);
+            estimate.add(&u.model, &model);
+            saved += model_saved_usd(&u.model, &model).unwrap_or(0.0);
+        }
+        Row {
+            totals,
+            fields,
+            cost: Some(estimate.usd),
+            saved: Some(saved),
+            excludes_unpriced: !estimate.unpriced.is_empty(),
+        }
+    }
+
+    /// Cells in [`COLUMNS`] order. Cache cells a harness never reports are `n/a`.
+    fn cells(&self) -> [String; 7] {
+        let t = &self.totals;
+        let na = || "n/a".to_string();
+        let reads = self.fields.read;
+        [
+            t.input.to_string(),
+            t.output.to_string(),
+            if reads {
+                t.cache_read.to_string()
+            } else {
+                na()
+            },
+            if self.fields.write {
+                t.cache_write.to_string()
+            } else {
+                na()
+            },
+            match hit_ratio(t) {
+                _ if !reads => na(),
+                Some(ratio) => format!("{:.1}%", ratio * 100.0),
+                None => "-".to_string(),
+            },
+            self.cost.map_or_else(na, format_usd),
+            match self.saved {
+                Some(usd) if reads => format_usd(usd),
+                _ => na(),
+            },
+        ]
+    }
+}
+
+fn write_row(out: &mut impl Write, label: &str, row: &Row) -> std::io::Result<()> {
+    write!(out, "  {label:<0$}", LABEL_WIDTH - 2)?;
+    for (cell, (_, width)) in row.cells().iter().zip(COLUMNS) {
+        write!(out, "  {cell:>width$}")?;
+    }
+    if row.excludes_unpriced {
+        write!(out, " *")?;
+    }
+    writeln!(out)
+}
+
 pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()> {
     let mut unpriced = BTreeSet::new();
+    let mut cache_na = false;
 
-    writeln!(out, "window")?;
+    write!(out, "{:<LABEL_WIDTH$}", "window")?;
+    for (title, width) in COLUMNS {
+        write!(out, "  {title:>width$}")?;
+    }
+    writeln!(out)?;
+    let all_harnesses = CacheFields::across(&Harness::ALL);
     for w in &report.windows {
-        let mut estimate = CostEstimate::default();
-        for u in &w.usage {
-            estimate.add(&u.model, &model_totals(u));
-        }
-        write!(
+        write_row(
             out,
-            "  {:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}  est. cost {:>10}",
             w.window.name(),
-            w.totals.input,
-            w.totals.output,
-            w.totals.cache_read,
-            w.totals.cache_write,
-            format_usd(estimate.usd)
+            &Row::total(w.totals, &w.usage, all_harnesses),
         )?;
-        if !estimate.unpriced.is_empty() {
-            write!(out, " (excludes {} unpriced)", estimate.unpriced.len())?;
-        }
-        writeln!(out)?;
-        unpriced.extend(estimate.unpriced);
+        unpriced.extend(
+            w.usage
+                .iter()
+                .filter(|u| builtin_price(&u.model).is_none())
+                .map(|u| u.model.clone()),
+        );
     }
     for h in &report.harnesses {
         let state = match h.status {
@@ -143,21 +236,16 @@ pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()
         if let Some(hint) = &h.hint {
             writeln!(out, "  hint: {hint}")?;
         }
+        let fields = CacheFields::of(h.harness);
         for u in &h.usage {
-            let cost = builtin_price(&u.model).map(|price| price.cost_usd(&model_totals(u)));
-            if cost.is_none() {
+            if builtin_price(&u.model).is_none() {
                 unpriced.insert(u.model.clone());
             }
-            writeln!(
-                out,
-                "  {:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}  est. cost {:>10}",
-                u.model,
-                u.input,
-                u.output,
-                u.cache_read,
-                u.cache_write,
-                cost.map_or_else(|| "n/a".to_string(), format_usd)
-            )?;
+            write_row(out, &u.model, &Row::model(u, fields))?;
+        }
+        if !h.usage.is_empty() {
+            write_row(out, "total", &Row::total(h.totals, &h.usage, fields))?;
+            cache_na |= !(fields.read && fields.write);
         }
         if h.warnings > 0 {
             writeln!(
@@ -171,8 +259,14 @@ pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()
         let models: Vec<&str> = unpriced.iter().map(String::as_str).collect();
         writeln!(
             out,
-            "note: est. cost is an estimate from built-in list prices; n/a = no known price, excluded from totals: {}",
+            "note: est. cost and saved are estimates from built-in list prices; n/a = no known price; * = total excludes: {}",
             models.join(", ")
+        )?;
+    }
+    if cache_na {
+        writeln!(
+            out,
+            "note: cache n/a = the harness does not report that field; cache % = cache-r / (input + cache-r)"
         )?;
     }
     Ok(())
@@ -189,4 +283,39 @@ fn model_totals(u: &ModelUsage) -> UsageTotals {
 
 fn format_usd(usd: f64) -> String {
     format!("${usd:.2}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opus() -> ModelUsage {
+        ModelUsage {
+            model: "claude-opus-5-5".to_string(),
+            input: 1_000_000,
+            output: 0,
+            cache_read: 3_000_000,
+            cache_write: 0,
+        }
+    }
+
+    #[test]
+    fn harness_without_cache_fields_shows_na_not_zero_percent() {
+        let none = CacheFields {
+            read: false,
+            write: false,
+        };
+        let cells = Row::model(&opus(), none).cells();
+        assert_eq!(cells[2..], ["n/a", "n/a", "n/a", "$4.60", "n/a"]);
+    }
+
+    #[test]
+    fn reported_cache_fields_show_ratio_and_savings() {
+        let all = CacheFields {
+            read: true,
+            write: true,
+        };
+        let cells = Row::model(&opus(), all).cells();
+        assert_eq!(cells[2..], ["3000000", "0", "75.0%", "$4.60", "$11.40"]);
+    }
 }

@@ -332,10 +332,14 @@ fn cli_summary_reports_agy_totals_and_warnings_in_text_and_json() {
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("agy          found"));
-    assert!(text.contains("gemini-3-pro"));
-    assert!(text.contains("in          150"));
-    assert!(text.contains("cache-r          300"));
-    assert!(text.contains("cache-w            0"));
+    let pro: Vec<&str> = text
+        .lines()
+        .find(|l| l.trim_start().starts_with("gemini-3-pro "))
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    // model, input, output, cache-r, cache-w, cache %, ...; agy has no cache-write field.
+    assert_eq!(pro[1..6], ["150", "50", "300", "n/a", "66.7%"], "{text}");
     assert!(text.contains("gemini-3-flash"));
     assert!(text.contains("2 malformed or unreadable input warnings"));
 

@@ -429,13 +429,16 @@ fn empty_windows_display_zero_instead_of_being_omitted() {
     write_table(&mut buf, &report).unwrap();
     let text = String::from_utf8(buf).unwrap();
     for name in ["5h", "24h", "7d", "30d"] {
-        let expected_row = format!(
-            "  {name:<18} in {:>12}  out {:>10}  cache-r {:>12}  cache-w {:>12}",
-            0, 0, 0, 0
-        );
-        assert!(
-            text.contains(&expected_row),
-            "missing zero row for {name} in:\n{text}"
+        let row = text
+            .lines()
+            .find(|l| l.trim_start().starts_with(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("missing zero row for {name} in:\n{text}"));
+        let cells: Vec<&str> = row.split_whitespace().collect();
+        // window, input, output, cache-r, cache-w, cache % (no tokens), est. cost, saved
+        assert_eq!(
+            cells,
+            [name, "0", "0", "0", "0", "-", "$0.00", "$0.00"],
+            "{text}"
         );
     }
 }
