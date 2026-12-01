@@ -25,8 +25,10 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/main.rs` — thin binary: parse args, call `cli::run`.
 - `src/lib.rs` — library root; shared by the binary and `tests/`.
 - `src/cli.rs` — clap commands and text/JSON report output.
-- `src/tui/` — ratatui dashboard, one file per view (`sources_view.rs`, `headroom.rs`); `mod.rs`
-  runs the loop and switches views (`h` headroom, `q`/Esc quit).
+- `src/tui/` — ratatui dashboard, one file per view (`overview.rs`, `headroom.rs`); `mod.rs`
+  holds the `KEYMAP` table (`1`-`5`/`[`/`]` window, `h` headroom, `q`/Esc quit), the
+  minimum-size check and the loop, which collects on a background thread (start, window
+  key, every 60 s).
 - `src/fleet/` — read-only fleet-route readers: `models.rs` (fleet-models.json, pools, globs),
   `state.rs` (fleet-route.json marks); `Headroom::load` gives each allowed model's exhausted/ok
   state. Paths from `FleetPaths` (`$TOKTOP_FLEET_MODELS`, `$XDG_STATE_HOME`).

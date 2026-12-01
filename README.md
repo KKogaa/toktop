@@ -8,7 +8,7 @@ Personal tool, Linux only, fully offline.
 
 ## Run it
 ```bash
-cargo run                       # live dashboard (h headroom, q to quit)
+cargo run                       # live dashboard (1-5 window, h headroom, q to quit)
 cargo run -- summary            # text report: totals for 5h, 24h, 7d, 30d and all time
 cargo run -- summary --window 5h  # one window only (5h, 24h, 7d, 30d, all)
 cargo run -- summary --json     # JSON for scripts
