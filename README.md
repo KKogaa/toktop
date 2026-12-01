@@ -16,6 +16,19 @@ cargo install --path . --locked # install the binary
 ```
 All commands are in the [AGENTS.md](AGENTS.md#commands) table.
 
+### `summary --json`
+stdout holds exactly one JSON document; errors go to stderr with a non-zero exit. Token totals
+are objects `{input, output, cache_read, cache_write}`.
+- `schema_version`: bumped on breaking changes to this shape (currently `1`).
+- `window`: the window `harnesses` covers: the `--window` value, else `all`.
+- `windows[]`: `{window, totals}` across all harnesses; every window, or only `--window`.
+- `harnesses[]`: one entry per harness (`claude-code`, `agy`, `opencode`), always present:
+  - `status`: `found`, `not_found` or `unsupported_schema` (with a `hint`).
+  - `paths`: data locations read.
+  - `totals`: the harness total for `window` (zero when not found).
+  - `usage[]`: per-model totals for `window`: `{model, input, output, cache_read, cache_write}`.
+  - `warnings`: count of malformed lines and unreadable inputs (never printed to stdout).
+
 ## Status
 Early: `summary` counts Claude Code, agy and OpenCode tokens per harness and model, and totals
 them per time window (5h, 24h, 7d, 30d, all). The text report adds an estimated USD cost from
