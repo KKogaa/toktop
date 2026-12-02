@@ -10,7 +10,7 @@ Backlog: GitHub Project **toktop** (owner `KKogaa`), issues in `KKogaa/toktop`.
 | Task | Command |
 |---|---|
 | Install toolchain | `rustup show` (reads `rust-toolchain.toml`, 1.81.0) |
-| Dev (dashboard) | `cargo run` |
+| Dev (dashboard) | `cargo run` / `cargo run -- --interval 5` |
 | Dev (report) | `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` |
 | Format | `cargo fmt --all` (CI: `cargo fmt --all --check`) |
 | Lint | `cargo clippy --all-targets --locked -- -D warnings` |
@@ -25,10 +25,11 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/main.rs` — thin binary: parse args, call `cli::run`.
 - `src/lib.rs` — library root; shared by the binary and `tests/`.
 - `src/cli.rs` — clap commands and text/JSON report output.
-- `src/tui/` — ratatui dashboard, one file per view (`overview.rs`, `projects.rs`, `headroom.rs`);
-  `mod.rs` holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `h` headroom, `q`/Esc
+- `src/tui/` — ratatui dashboard, one file per view (`overview.rs`, `projects.rs`, `headroom.rs`)
+  plus `refresh.rs` (background per-harness refresh collector and stale-marker merge); `mod.rs`
+  holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `h` headroom, `q`/Esc
   quit), the minimum-size check and the loop, which collects on a background thread (start, window
-  key, every 60 s).
+  key, every `--interval` seconds, default 2 s).
 - `src/fleet/` — read-only fleet-route readers: `models.rs` (fleet-models.json, pools, globs),
   `state.rs` (fleet-route.json marks), `limits.rs` (`Meter`: output tokens vs the harness's
   per-window `limits`, warning at `threshold`, default 0.8); `Headroom::load` gives each allowed
