@@ -88,7 +88,7 @@ pub fn lookup(table: &[PriceEntry], model: &str) -> Option<Price> {
 }
 
 /// Most specific pattern covering `model`: the most literal (non-wildcard) characters,
-/// then the longest pattern, then the later entry.
+/// then a pattern without `*`, then the most `?` wildcards, then the later entry.
 fn best_match<'a>(entries: impl Iterator<Item = (&'a str, Price)>, model: &str) -> Option<Price> {
     let bare = model.strip_prefix("anthropic/");
     entries
@@ -96,7 +96,14 @@ fn best_match<'a>(entries: impl Iterator<Item = (&'a str, Price)>, model: &str) 
         .filter(|(_, (pattern, _))| {
             covers(pattern, model) || bare.is_some_and(|bare| covers(pattern, bare))
         })
-        .max_by_key(|(index, (pattern, _))| (literal_len(pattern), pattern.len(), *index))
+        .max_by_key(|(index, (pattern, _))| {
+            (
+                literal_len(pattern),
+                !pattern.contains('*'),
+                pattern.chars().filter(|&c| c == '?').count(),
+                *index,
+            )
+        })
         .map(|(_, (_, price))| price)
 }
 
@@ -301,8 +308,23 @@ mod tests {
     }
 
     #[test]
-    fn ties_go_to_the_longer_pattern_then_the_later_entry() {
-        // Same literal count (`gemini-4-`), but `*?` is longer than `*`.
+    fn ties_prefer_no_star_then_more_question_marks_then_the_later_entry() {
+        // Same literal count: an exact pattern beats a trailing `*` in either order.
+        for entries in [
+            [("gemini-4-neon*", 1.0), ("gemini-4-neon", 2.0)],
+            [("gemini-4-neon", 2.0), ("gemini-4-neon*", 1.0)],
+        ] {
+            assert_eq!(input_of(&prices(&entries), "gemini-4-neon"), Some(2.0));
+        }
+        // `?` pins one character, `*` and `**` do not.
+        for entries in [
+            [("glm-4.?", 2.0), ("glm-4.*", 1.0)],
+            [("glm-4.?", 2.0), ("glm-4.**", 1.0)],
+            [("glm-4.**", 1.0), ("glm-4.?", 2.0)],
+        ] {
+            assert_eq!(input_of(&prices(&entries), "glm-4.5"), Some(2.0));
+        }
+        // Both have a `*` and the same literal count (`gemini-4-`); `*?` has one more `?`.
         let p = prices(&[("gemini-4-*?", 2.0), ("gemini-4-*", 1.0)]);
         assert_eq!(input_of(&p, "gemini-4-pro"), Some(2.0));
         // Same literal count and length: the later entry wins.

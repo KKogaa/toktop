@@ -1,5 +1,7 @@
 //! Overview: tokens by harness and model for the selected window.
 
+use std::path::Path;
+
 use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, Wrap};
 
@@ -109,6 +111,20 @@ pub fn render(
     roots: &Roots,
     now_ms: i64,
 ) {
+    let pricing_path = config_path(roots);
+    render_with_pricing(frame, area, window, collected, roots, &pricing_path, now_ms);
+}
+
+/// [`render`] with an explicit `pricing.toml` path instead of one resolved from the environment.
+pub fn render_with_pricing(
+    frame: &mut Frame,
+    area: Rect,
+    window: Window,
+    collected: Option<&[CollectedSource]>,
+    roots: &Roots,
+    pricing_path: &Path,
+    now_ms: i64,
+) {
     let block = Block::default()
         .borders(Borders::ALL)
         .title(" toktop ")
@@ -121,12 +137,17 @@ pub fn render(
     frame.render_widget(Paragraph::new(window_tabs(window)), tabs_area);
 
     // Re-read on every redraw, like the headroom view, so a fixed file shows up at once.
-    let (_, notice) = Prices::load_or_builtin(&config_path(roots));
+    let (_, notice) = Prices::load_or_builtin(pricing_path);
     let body_area = match notice {
         Some(notice) => {
+            let width = usize::from(body_area.width.max(1));
+            let lines = notice.chars().count().div_ceil(width).clamp(1, 2) as u16;
             let [body, notice_area] =
-                Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body_area);
-            frame.render_widget(Paragraph::new(Span::from(notice).yellow()), notice_area);
+                Layout::vertical([Constraint::Min(1), Constraint::Length(lines)]).areas(body_area);
+            frame.render_widget(
+                Paragraph::new(Span::from(notice).yellow()).wrap(Wrap { trim: true }),
+                notice_area,
+            );
             body
         }
         None => body_area,

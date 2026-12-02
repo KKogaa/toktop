@@ -5,7 +5,7 @@ use std::process::{Command, Output};
 
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
-use toktop::pricing::{builtin_price, config_path, resolve_config_path, Prices};
+use toktop::pricing::{builtin_price, resolve_config_path, Prices};
 use toktop::sources::Roots;
 use toktop::tui::overview;
 use toktop::usage::Window;
@@ -109,6 +109,16 @@ fn invalid_entries_are_rejected_on_their_line() {
             "cache",
         ),
         ("[[prices]]\nmodel = \"x-*\"\n", 1, "prices"),
+        (
+            "[[price]]\nmodel = \"x-*\"\ninput = nan\noutput = 1\ncache_read = 1\ncache_write = 1\n",
+            3,
+            "input must be a non-negative number",
+        ),
+        (
+            "[[price]]\nmodel = \"x-*\"\ninput = 1\noutput = 1\ncache_read = 1\ncache_write = inf\n",
+            6,
+            "cache_write must be a non-negative number",
+        ),
     ];
     for (text, line, message) in cases {
         let err = Prices::load(&write(dir.path(), text)).unwrap_err();
@@ -153,7 +163,7 @@ fn write_home(home: &Path) {
                 "usage": {
                     "input_tokens": 1_000_000,
                     "output_tokens": 0,
-                    "cache_read_input_tokens": 0,
+                    "cache_read_input_tokens": 2_000_000,
                     "cache_creation_input_tokens": 0
                 }
             }
@@ -192,7 +202,9 @@ fn cli_uses_override_prices_in_the_text_report() {
         .lines()
         .find(|l| l.trim_start().starts_with("gemini-4-neon-preview"))
         .unwrap();
-    assert!(neon.contains("$1.25"), "{text}");
+    // 1M input at $1.25 + 2M cache reads at $0.125; saved 2M x ($1.25 - $0.125).
+    assert!(neon.contains("$1.50"), "{text}");
+    assert!(neon.contains("$2.25"), "{text}");
     assert!(!text.contains("total excludes"), "{text}");
 }
 
@@ -230,28 +242,28 @@ fn overview_shows_the_pricing_notice() {
     let roots = Roots {
         home: home.path().to_path_buf(),
     };
-    let path = config_path(&roots);
-    if !path.starts_with(home.path()) {
-        // `$XDG_CONFIG_HOME` points outside the temp home; never write there.
-        eprintln!("skipped: XDG_CONFIG_HOME is set");
-        return;
-    }
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, BROKEN).unwrap();
+    let path = write(home.path(), BROKEN);
 
-    let (width, height) = (160, 12);
+    // The minimum terminal width: the notice wraps onto a second line instead of clipping.
+    let (width, height) = (72, 12);
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
-        .draw(|frame| overview::render(frame, frame.area(), Window::All, None, &roots, 0))
+        .draw(|frame| {
+            overview::render_with_pricing(frame, frame.area(), Window::All, None, &roots, &path, 0)
+        })
         .unwrap();
     let screen: String = terminal
         .backend()
         .buffer()
         .content()
         .chunks(usize::from(width))
-        .map(|line| line.iter().map(|cell| cell.symbol()).collect::<String>())
+        .map(|line| {
+            let line: String = line.iter().map(|cell| cell.symbol()).collect();
+            line.trim_matches(|c: char| c == '│' || c.is_whitespace())
+                .to_owned()
+        })
         .collect::<Vec<_>>()
-        .join("\n");
+        .join(" ");
     assert!(screen.contains("pricing.toml:4: "), "{screen}");
     assert!(screen.contains("using built-in prices"), "{screen}");
     assert!(screen.contains("collecting usage..."), "{screen}");

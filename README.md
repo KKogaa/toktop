@@ -45,7 +45,8 @@ cache_write = 1.5
   covers ids that add a non-version `-suffix` (`claude-opus-5-5` covers `claude-opus-5-5-high`,
   not `claude-opus-5-6`), and an `anthropic/` prefix is ignored.
 - A matching entry always beats the built-in price. Among entries, the one with the most
-  literal (non-wildcard) characters wins, then the longer pattern, then the later entry.
+  literal (non-wildcard) characters wins, then a pattern without `*`, then the one with more `?`,
+  then the later entry.
 - A missing file is fine. A broken one (bad syntax, unknown key, missing or negative rate) is
   reported as `path:line: error` (on stderr for `summary`, at the bottom of the dashboard) and
   toktop falls back to built-in prices.
