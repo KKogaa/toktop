@@ -219,7 +219,10 @@ fn keymap_binds_each_key_once() {
     for (key, _) in KEYMAP.iter().flat_map(|group| group.bindings) {
         assert!(seen.insert(format!("{key:?}")), "{key:?} bound twice");
     }
-    assert_eq!(tui::key_hint(), "1-5 window  [ ] cycle  h headroom  q quit");
+    assert_eq!(
+        tui::key_hint(),
+        "1-5 window  [ ] cycle  p projects  h headroom  q quit"
+    );
 }
 
 #[test]

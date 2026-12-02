@@ -1,13 +1,14 @@
 //! Usage events, time windows, and aggregation shared by every source.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::sources::Harness;
+use crate::pricing::Prices;
+use crate::sources::{CollectedSource, Harness, Status};
 
 const MS_PER_HOUR: i64 = 3_600_000;
 const MS_PER_DAY: i64 = 24 * MS_PER_HOUR;
@@ -41,6 +42,21 @@ impl UsageTotals {
         self.output += event.output;
         self.cache_read += event.cache_read;
         self.cache_write += event.cache_write;
+    }
+
+    pub fn add_totals(&mut self, other: &UsageTotals) {
+        self.input += other.input;
+        self.output += other.output;
+        self.cache_read += other.cache_read;
+        self.cache_write += other.cache_write;
+    }
+
+    /// Total tokens across input, output, cache read, and cache write.
+    pub fn total(&self) -> u64 {
+        self.input
+            .saturating_add(self.output)
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
     }
 }
 
@@ -284,4 +300,158 @@ pub fn total_by_model(events: &[UsageEvent]) -> BTreeMap<String, UsageTotals> {
             .add_event(event);
     }
     totals
+}
+
+/// Token totals and estimated cost for one harness within a project.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProjectHarnessUsage {
+    pub harness: Harness,
+    pub totals: UsageTotals,
+    /// Estimated USD cost of priced models for this harness in this project,
+    /// or `None` when none of its models have a known price.
+    pub cost_usd: Option<f64>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub unpriced_models: BTreeSet<String>,
+}
+
+/// Aggregated token usage, harness split, and estimated cost for one project.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProjectUsage {
+    pub project: String,
+    pub totals: UsageTotals,
+    /// Per-harness breakdown in canonical `Harness::ALL` order (only harnesses with events).
+    pub harnesses: Vec<ProjectHarnessUsage>,
+    /// Estimated USD cost of priced models in this project,
+    /// or `None` when none of its models have a known price.
+    pub cost_usd: Option<f64>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub unpriced_models: BTreeSet<String>,
+}
+
+/// Aggregate usage events by project using built-in prices, sorted by total tokens descending (tie-broken by name).
+pub fn usage_by_project(events: &[UsageEvent]) -> Vec<ProjectUsage> {
+    usage_by_project_with_prices(events, &Prices::builtin())
+}
+
+/// Aggregate usage events by project using `prices`, sorted by total tokens descending (tie-broken by name).
+pub fn usage_by_project_with_prices(events: &[UsageEvent], prices: &Prices) -> Vec<ProjectUsage> {
+    aggregate_projects(events.iter(), prices)
+}
+
+/// Aggregate collected sources inside `window` relative to `now_ms` using built-in prices,
+/// sorted by total tokens descending.
+pub fn usage_by_project_in_window(
+    collected: &[CollectedSource],
+    window: Window,
+    now_ms: i64,
+) -> Vec<ProjectUsage> {
+    usage_by_project_in_window_with_prices(collected, window, now_ms, &Prices::builtin())
+}
+
+/// Aggregate collected sources inside `window` relative to `now_ms` using `prices`,
+/// sorted by total tokens descending.
+pub fn usage_by_project_in_window_with_prices(
+    collected: &[CollectedSource],
+    window: Window,
+    now_ms: i64,
+    prices: &Prices,
+) -> Vec<ProjectUsage> {
+    let events = collected
+        .iter()
+        .filter(|src| src.status == Status::Found)
+        .flat_map(|src| src.events.iter())
+        .filter(|event| event_in_window(event, window, now_ms));
+    aggregate_projects(events, prices)
+}
+
+fn aggregate_projects<'a>(
+    events: impl Iterator<Item = &'a UsageEvent>,
+    prices: &Prices,
+) -> Vec<ProjectUsage> {
+    let mut grouped: BTreeMap<String, [BTreeMap<String, UsageTotals>; 3]> = BTreeMap::new();
+    for event in events {
+        let project = if event.project.trim().is_empty() {
+            "unattributed".to_owned()
+        } else {
+            event.project.clone()
+        };
+        let slot = harness_slot(event.harness);
+        grouped.entry(project).or_default()[slot]
+            .entry(event.model.clone())
+            .or_default()
+            .add_event(event);
+    }
+
+    let mut projects: Vec<ProjectUsage> = grouped
+        .into_iter()
+        .map(|(project, per_harness)| {
+            let mut project_totals = UsageTotals::default();
+            let mut project_usd = 0.0;
+            let mut project_has_priced = false;
+            let mut project_unpriced = BTreeSet::new();
+            let mut harnesses = Vec::new();
+
+            for (harness, models) in Harness::ALL.into_iter().zip(per_harness) {
+                if models.is_empty() {
+                    continue;
+                }
+                let mut harness_totals = UsageTotals::default();
+                let mut harness_usd = 0.0;
+                let mut harness_has_priced = false;
+                let mut harness_unpriced = BTreeSet::new();
+
+                for (model, totals) in models {
+                    harness_totals.add_totals(&totals);
+                    match prices.price(&model) {
+                        Some(price) => {
+                            let cost = price.cost_usd(&totals);
+                            harness_usd += cost;
+                            harness_has_priced = true;
+                        }
+                        None => {
+                            harness_unpriced.insert(model);
+                        }
+                    }
+                }
+
+                project_totals.add_totals(&harness_totals);
+                if harness_has_priced {
+                    project_usd += harness_usd;
+                    project_has_priced = true;
+                }
+                project_unpriced.extend(harness_unpriced.iter().cloned());
+
+                harnesses.push(ProjectHarnessUsage {
+                    harness,
+                    totals: harness_totals,
+                    cost_usd: harness_has_priced.then_some(harness_usd),
+                    unpriced_models: harness_unpriced,
+                });
+            }
+
+            ProjectUsage {
+                project,
+                totals: project_totals,
+                harnesses,
+                cost_usd: project_has_priced.then_some(project_usd),
+                unpriced_models: project_unpriced,
+            }
+        })
+        .collect();
+
+    projects.sort_by(|a, b| {
+        b.totals
+            .total()
+            .cmp(&a.totals.total())
+            .then_with(|| a.project.cmp(&b.project))
+    });
+    projects
+}
+
+fn harness_slot(harness: Harness) -> usize {
+    match harness {
+        Harness::ClaudeCode => 0,
+        Harness::Agy => 1,
+        Harness::Opencode => 2,
+    }
 }

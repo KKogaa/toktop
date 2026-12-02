@@ -1,0 +1,484 @@
+use std::path::PathBuf;
+
+use crossterm::event::KeyCode;
+use ratatui::backend::TestBackend;
+use ratatui::Terminal;
+use toktop::fleet::FleetPaths;
+use toktop::sources::{CollectedSource, Harness, Roots, Status};
+use toktop::tui::projects::{format_cost, format_harness_split};
+use toktop::tui::{self, action_for, Action, App, Outcome, View};
+use toktop::usage::{
+    parse_timestamp_ms, usage_by_project, usage_by_project_in_window, UsageEvent, UsageTotals,
+    Window,
+};
+
+fn now() -> i64 {
+    parse_timestamp_ms("2026-01-20T00:00:00Z").unwrap()
+}
+
+fn ts(hours_ago: i64) -> String {
+    let hours_into_month = 20 * 24 - hours_ago;
+    let (day, hour) = (hours_into_month / 24, hours_into_month % 24);
+    format!("2026-01-{day:02}T{hour:02}:00:00Z")
+}
+
+fn event(harness: Harness, project: &str, model: &str, hours_ago: i64, input: u64) -> UsageEvent {
+    event_with_totals(
+        harness,
+        project,
+        model,
+        hours_ago,
+        UsageTotals {
+            input,
+            ..UsageTotals::default()
+        },
+    )
+}
+
+fn event_with_totals(
+    harness: Harness,
+    project: &str,
+    model: &str,
+    hours_ago: i64,
+    totals: UsageTotals,
+) -> UsageEvent {
+    UsageEvent {
+        harness,
+        model: model.to_owned(),
+        project: project.to_owned(),
+        session: "sess-1".to_owned(),
+        timestamp: ts(hours_ago),
+        input: totals.input,
+        output: totals.output,
+        cache_read: totals.cache_read,
+        cache_write: totals.cache_write,
+    }
+}
+
+fn source(harness: Harness, status: Status, events: Vec<UsageEvent>) -> CollectedSource {
+    CollectedSource {
+        harness,
+        status,
+        paths: if status == Status::NotFound {
+            Vec::new()
+        } else {
+            vec![PathBuf::from(format!("/synthetic/{}", harness.name()))]
+        },
+        events,
+        warnings: 0,
+        hint: None,
+    }
+}
+
+fn screen(width: u16, height: u16, app: &App, roots: &Roots) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    let fleet_paths = FleetPaths::from_env(roots);
+    terminal
+        .draw(|frame| tui::draw(frame, app, roots, &fleet_paths, now()))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    buffer
+        .content()
+        .chunks(usize::from(width))
+        .map(|line| line.iter().map(|cell| cell.symbol()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn usage_by_project_sorts_descending_with_harness_split_and_cost() {
+    let events = vec![
+        event(
+            Harness::ClaudeCode,
+            "/work/small",
+            "claude-sonnet-4",
+            1,
+            100_000,
+        ),
+        event(
+            Harness::ClaudeCode,
+            "/work/big",
+            "claude-opus-5-5",
+            2,
+            1_000_000,
+        ),
+        event(
+            Harness::Opencode,
+            "/work/big",
+            "anthropic/claude-sonnet-4",
+            2,
+            500_000,
+        ),
+        event(
+            Harness::Agy,
+            "unattributed",
+            "gemini-4-neon-high",
+            1,
+            300_000,
+        ),
+        event(
+            Harness::ClaudeCode,
+            "/work/mixed",
+            "claude-sonnet-4",
+            1,
+            200_000,
+        ),
+        event(
+            Harness::Agy,
+            "/work/mixed",
+            "gemini-4-neon-high",
+            1,
+            200_000,
+        ),
+    ];
+
+    let projects = usage_by_project(&events);
+    let names: Vec<&str> = projects.iter().map(|p| p.project.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["/work/big", "/work/mixed", "unattributed", "/work/small"]
+    );
+
+    let big = &projects[0];
+    assert_eq!(big.totals.total(), 1_500_000);
+    assert_eq!(big.harnesses.len(), 2);
+    assert_eq!(big.harnesses[0].harness, Harness::ClaudeCode);
+    assert_eq!(big.harnesses[0].totals.total(), 1_000_000);
+    assert_eq!(big.harnesses[1].harness, Harness::Opencode);
+    assert_eq!(big.harnesses[1].totals.total(), 500_000);
+    assert!((big.cost_usd.unwrap() - 5.50).abs() < 1e-6);
+    assert!(big.unpriced_models.is_empty());
+    assert_eq!(
+        format_harness_split(&big.harnesses),
+        "claude-code 1.0M, opencode 500.0k"
+    );
+    assert_eq!(format_cost(big), "$5.50");
+
+    let mixed = &projects[1];
+    assert_eq!(mixed.totals.total(), 400_000);
+    assert!((mixed.cost_usd.unwrap() - 0.60).abs() < 1e-6);
+    assert!(mixed.unpriced_models.contains("gemini-4-neon-high"));
+    assert_eq!(format_cost(mixed), "$0.60*");
+
+    let unattr = &projects[2];
+    assert_eq!(unattr.totals.total(), 300_000);
+    assert_eq!(unattr.cost_usd, None);
+    assert!(unattr.unpriced_models.contains("gemini-4-neon-high"));
+    assert_eq!(format_cost(unattr), "n/a");
+}
+
+#[test]
+fn usage_by_project_tie_breaks_by_name_and_normalizes_blank_project() {
+    let events = vec![
+        event(Harness::ClaudeCode, "zeta", "claude-sonnet-4", 1, 100),
+        event(Harness::ClaudeCode, "alpha", "claude-sonnet-4", 1, 100),
+        event(Harness::Opencode, "   ", "claude-sonnet-4", 1, 50),
+    ];
+
+    let projects = usage_by_project(&events);
+    let names: Vec<&str> = projects.iter().map(|p| p.project.as_str()).collect();
+    assert_eq!(names, vec!["alpha", "zeta", "unattributed"]);
+}
+
+#[test]
+fn usage_by_project_counts_all_token_kinds_in_totals_and_cost() {
+    let events = vec![
+        event_with_totals(
+            Harness::ClaudeCode,
+            "/work/cache-heavy",
+            "claude-opus-5-5",
+            1,
+            UsageTotals {
+                input: 100_000,
+                output: 50_000,
+                cache_read: 800_000,
+                cache_write: 50_000,
+            },
+        ),
+        event(
+            Harness::ClaudeCode,
+            "/work/input-only",
+            "claude-opus-5-5",
+            1,
+            500_000,
+        ),
+    ];
+
+    let projects = usage_by_project(&events);
+    assert_eq!(projects[0].project, "/work/cache-heavy");
+    assert_eq!(projects[0].totals.total(), 1_000_000);
+    assert!(projects[0].cost_usd.unwrap() > 0.0);
+}
+
+#[test]
+fn usage_by_project_in_window_filters_by_selected_window() {
+    let collected = vec![
+        source(
+            Harness::ClaudeCode,
+            Status::Found,
+            vec![
+                event(
+                    Harness::ClaudeCode,
+                    "/work/recent",
+                    "claude-sonnet-4",
+                    2,
+                    1_000,
+                ),
+                event(
+                    Harness::ClaudeCode,
+                    "/work/older",
+                    "claude-sonnet-4",
+                    72,
+                    5_000,
+                ),
+            ],
+        ),
+        source(Harness::Agy, Status::NotFound, Vec::new()),
+    ];
+
+    let h24 = usage_by_project_in_window(&collected, Window::H24, now());
+    assert_eq!(h24.len(), 1);
+    assert_eq!(h24[0].project, "/work/recent");
+
+    let d7 = usage_by_project_in_window(&collected, Window::D7, now());
+    assert_eq!(d7.len(), 2);
+    assert_eq!(d7[0].project, "/work/older");
+    assert_eq!(d7[1].project, "/work/recent");
+}
+
+#[test]
+fn projects_key_toggles_view_and_window_keys_stay_in_projects() {
+    let mut app = App::default();
+    assert_eq!(action_for(KeyCode::Char('p')), Some(Action::ToggleProjects));
+
+    assert_eq!(app.apply(Action::ToggleProjects), Outcome::Continue);
+    assert_eq!(app.view, View::Projects);
+
+    assert_eq!(
+        app.apply(Action::SelectWindow(Window::D7)),
+        Outcome::Refresh
+    );
+    assert_eq!(app.window, Window::D7);
+    assert_eq!(app.view, View::Projects);
+
+    assert_eq!(app.apply(Action::NextWindow), Outcome::Refresh);
+    assert_eq!(app.window, Window::D30);
+    assert_eq!(app.view, View::Projects);
+
+    assert_eq!(app.apply(Action::ToggleHeadroom), Outcome::Continue);
+    assert_eq!(app.view, View::Headroom);
+
+    assert_eq!(app.apply(Action::ToggleProjects), Outcome::Continue);
+    assert_eq!(app.view, View::Projects);
+
+    assert_eq!(app.apply(Action::ToggleProjects), Outcome::Continue);
+    assert_eq!(app.view, View::Overview);
+}
+
+#[test]
+fn projects_view_renders_sorted_projects_with_harness_split_and_cost() {
+    let roots = Roots {
+        home: PathBuf::from("/synthetic-home"),
+    };
+    let collected = vec![
+        source(
+            Harness::ClaudeCode,
+            Status::Found,
+            vec![
+                event(
+                    Harness::ClaudeCode,
+                    "/work/toktop",
+                    "claude-opus-5-5",
+                    1,
+                    1_000_000,
+                ),
+                event(
+                    Harness::ClaudeCode,
+                    "/work/other",
+                    "claude-sonnet-4",
+                    2,
+                    200_000,
+                ),
+            ],
+        ),
+        source(
+            Harness::Agy,
+            Status::Found,
+            vec![event(
+                Harness::Agy,
+                "unattributed",
+                "gemini-4-neon-high",
+                3,
+                500_000,
+            )],
+        ),
+        source(
+            Harness::Opencode,
+            Status::Found,
+            vec![event(
+                Harness::Opencode,
+                "/work/toktop",
+                "anthropic/claude-sonnet-4",
+                1,
+                500_000,
+            )],
+        ),
+    ];
+
+    let app = App {
+        view: View::Projects,
+        window: Window::H24,
+        collected: Some(collected),
+    };
+
+    let out = screen(110, 14, &app, &roots);
+    for expected in [
+        "toktop projects",
+        "project",
+        "tokens",
+        "harnesses",
+        "est. cost",
+        "/work/toktop",
+        "1.5M",
+        "claude-code 1.0M, opencode 500.0k",
+        "$5.50",
+        "unattributed",
+        "500.0k",
+        "agy 500.0k",
+        "n/a",
+        "/work/other",
+        "200.0k",
+        "$0.60",
+        "n/a = unpriced",
+    ] {
+        assert!(out.contains(expected), "{expected:?} missing:\n{out}");
+    }
+
+    let pos_toktop = out.find("/work/toktop").unwrap();
+    let pos_unattr = out.find("unattributed").unwrap();
+    let pos_other = out.find("/work/other").unwrap();
+    assert!(
+        pos_toktop < pos_unattr && pos_unattr < pos_other,
+        "projects not in descending token order:\n{out}"
+    );
+
+    let min_out = screen(tui::MIN_WIDTH, tui::MIN_HEIGHT, &app, &roots);
+    assert!(!min_out.contains("terminal too small"), "{min_out}");
+    assert!(min_out.contains("/work/toktop"), "{min_out}");
+    assert!(min_out.contains("est. cost"), "{min_out}");
+}
+
+#[test]
+fn projects_view_renders_empty_state_for_empty_window_and_loading() {
+    let roots = Roots {
+        home: PathBuf::from("/synthetic-home"),
+    };
+
+    let loading = screen(
+        90,
+        14,
+        &App {
+            view: View::Projects,
+            window: Window::H24,
+            collected: None,
+        },
+        &roots,
+    );
+    assert!(loading.contains("collecting usage"), "{loading}");
+
+    let collected = vec![source(
+        Harness::ClaudeCode,
+        Status::Found,
+        vec![event(
+            Harness::ClaudeCode,
+            "/work/older",
+            "claude-sonnet-4",
+            72,
+            10_000,
+        )],
+    )];
+    let empty_window = screen(
+        90,
+        14,
+        &App {
+            view: View::Projects,
+            window: Window::H5,
+            collected: Some(collected),
+        },
+        &roots,
+    );
+    assert!(
+        empty_window.contains("No project usage in 5h."),
+        "{empty_window}"
+    );
+    assert!(empty_window.contains("Switch windows"), "{empty_window}");
+    assert!(
+        !empty_window.contains("est. cost"),
+        "table header shown in empty state:\n{empty_window}"
+    );
+
+    let no_data = screen(
+        90,
+        14,
+        &App {
+            view: View::Projects,
+            window: Window::All,
+            collected: Some(vec![source(
+                Harness::ClaudeCode,
+                Status::NotFound,
+                Vec::new(),
+            )]),
+        },
+        &roots,
+    );
+    assert!(no_data.contains("No project usage found."), "{no_data}");
+    assert!(!no_data.contains("est. cost"), "{no_data}");
+}
+
+#[test]
+fn projects_view_uses_pricing_toml_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let pricing_path = dir.path().join("pricing.toml");
+    std::fs::write(
+        &pricing_path,
+        "[[price]]\nmodel = \"gemini-4-neon-*\"\ninput = 2.0\noutput = 10.0\ncache_read = 0.2\ncache_write = 0.0\n",
+    )
+    .unwrap();
+
+    let collected = vec![source(
+        Harness::Agy,
+        Status::Found,
+        vec![event(
+            Harness::Agy,
+            "unattributed",
+            "gemini-4-neon-high",
+            1,
+            1_000_000,
+        )],
+    )];
+
+    let mut terminal = Terminal::new(TestBackend::new(90, 14)).unwrap();
+    terminal
+        .draw(|frame| {
+            toktop::tui::projects::render_with_pricing(
+                frame,
+                frame.area(),
+                Window::H24,
+                Some(&collected),
+                &pricing_path,
+                now(),
+            )
+        })
+        .unwrap();
+    let out: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .chunks(90)
+        .map(|line| line.iter().map(|cell| cell.symbol()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    assert!(out.contains("$2.00"), "override price missing:\n{out}");
+    assert!(!out.contains("n/a"), "unexpected n/a:\n{out}");
+}
