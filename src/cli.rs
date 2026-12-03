@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::io::Write;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use serde::Serialize;
@@ -15,8 +16,25 @@ use crate::JSON_SCHEMA_VERSION;
 #[derive(Debug, Parser)]
 #[command(name = "toktop", version, about)]
 pub struct Cli {
+    /// Dashboard refresh interval in seconds.
+    #[arg(
+        long,
+        default_value_t = crate::tui::DEFAULT_REFRESH_SECS,
+        value_parser = parse_interval_secs
+    )]
+    pub interval: u64,
     #[command(subcommand)]
     pub command: Option<Command>,
+}
+
+fn parse_interval_secs(raw: &str) -> Result<u64, String> {
+    let secs: u64 = raw
+        .parse()
+        .map_err(|_| format!("invalid interval {raw:?}: expected a positive integer"))?;
+    if secs == 0 {
+        return Err("interval must be at least 1 second".to_owned());
+    }
+    Ok(secs)
 }
 
 #[derive(Debug, Subcommand)]
@@ -94,7 +112,7 @@ pub fn summary_at(roots: &Roots, window: Option<Window>, now_ms: i64) -> Summary
 pub fn run(cli: Cli) -> anyhow::Result<()> {
     let roots = Roots::from_env()?;
     match cli.command {
-        None => crate::tui::run(&roots),
+        None => crate::tui::run(&roots, Duration::from_secs(cli.interval)),
         Some(Command::Summary { json, window }) => {
             let (prices, notice) = Prices::load_or_builtin(&config_path(&roots));
             if let Some(notice) = notice {
