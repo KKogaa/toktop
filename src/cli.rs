@@ -99,10 +99,11 @@ fn harness_statuses(
     collected: &[sources::CollectedSource],
     window: Window,
     now_ms: i64,
+    prices: &Prices,
 ) -> Vec<SourceStatus> {
     collected
         .iter()
-        .map(|src| src.status_for_window(window, now_ms))
+        .map(|src| src.status_for_window_with_prices(window, now_ms, prices))
         .collect()
 }
 
@@ -118,7 +119,7 @@ pub fn projects_at(
     ProjectsReport {
         schema_version: JSON_SCHEMA_VERSION,
         window,
-        harnesses: harness_statuses(&collected, window, now_ms),
+        harnesses: harness_statuses(&collected, window, now_ms, prices),
         projects: usage_by_project_in_window_with_prices(&collected, window, now_ms, prices),
     }
 }
@@ -143,7 +144,7 @@ pub fn sessions_at(
         schema_version: JSON_SCHEMA_VERSION,
         window,
         project: project.to_owned(),
-        harnesses: harness_statuses(&collected, window, now_ms),
+        harnesses: harness_statuses(&collected, window, now_ms, prices),
         sessions,
     })
 }
@@ -187,10 +188,22 @@ pub fn summary_with_fleet(
     now_ms: i64,
     fleet_paths: &FleetPaths,
 ) -> Summary {
+    summary_with_fleet_and_prices(roots, window, now_ms, fleet_paths, &Prices::builtin())
+}
+
+/// Build the report as of `now_ms` using explicit fleet-route paths and pricing table.
+pub fn summary_with_fleet_and_prices(
+    roots: &Roots,
+    window: Option<Window>,
+    now_ms: i64,
+    fleet_paths: &FleetPaths,
+    prices: &Prices,
+) -> Summary {
     let collected = sources::collect(roots);
     let fleet = Headroom::load(fleet_paths, now_ms);
     let headroom = fleet.report(&collected, window, now_ms);
     let warnings = fleet.notices;
+    let report_cache_read = CacheFields::across(&Harness::ALL).read;
     let selected: &[Window] = match &window {
         Some(w) => std::slice::from_ref(w),
         None => &Window::ALL,
@@ -209,7 +222,7 @@ pub fn summary_with_fleet(
             WindowSummary {
                 window: w,
                 totals,
-                usage: sources::usage_by_model(&events),
+                usage: sources::usage_by_model_with_prices(&events, prices, report_cache_read),
             }
         })
         .collect();
@@ -217,10 +230,7 @@ pub fn summary_with_fleet(
     Summary {
         schema_version: JSON_SCHEMA_VERSION,
         window: harness_window,
-        harnesses: collected
-            .iter()
-            .map(|src| src.status_for_window(harness_window, now_ms))
-            .collect(),
+        harnesses: harness_statuses(&collected, harness_window, now_ms, prices),
         windows,
         headroom,
         warnings,
@@ -236,7 +246,13 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             if let Some(notice) = notice {
                 eprintln!("warning: {notice}");
             }
-            let report = summary_at(&roots, window, now_ms());
+            let report = summary_with_fleet_and_prices(
+                &roots,
+                window,
+                now_ms(),
+                &FleetPaths::from_env(&roots),
+                &prices,
+            );
             let mut out = std::io::stdout().lock();
             if json {
                 serde_json::to_writer_pretty(&mut out, &report)?;
@@ -534,6 +550,8 @@ mod tests {
             output: 0,
             cache_read: 3_000_000,
             cache_write: 0,
+            cost_usd: None,
+            cache_hit_ratio: None,
         }
     }
 

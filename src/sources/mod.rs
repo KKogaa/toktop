@@ -8,7 +8,8 @@ pub mod agy;
 pub mod claude;
 pub mod opencode;
 
-use crate::cache::{self, CacheStats, UsageCache};
+use crate::cache::{self, CacheFields, CacheStats, UsageCache};
+use crate::pricing::Prices;
 use crate::usage::{filter_window, total_by_model, UsageEvent, UsageTotals, Window};
 
 /// Which coding-agent harness produced a usage event.
@@ -40,6 +41,8 @@ pub struct ModelUsage {
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    pub cost_usd: Option<f64>,
+    pub cache_hit_ratio: Option<f64>,
 }
 
 /// Whether a harness's local data was found on this machine, and what it holds.
@@ -72,11 +75,30 @@ pub struct CollectedSource {
 impl CollectedSource {
     /// Build a `SourceStatus` aggregating only the events inside `window`.
     pub fn status_for_window(&self, window: Window, now_ms: i64) -> SourceStatus {
+        self.status_for_window_inner(window, now_ms, None)
+    }
+
+    /// Build a `SourceStatus` aggregating events inside `window`, with per-model `cost_usd`.
+    pub fn status_for_window_with_prices(
+        &self,
+        window: Window,
+        now_ms: i64,
+        prices: &Prices,
+    ) -> SourceStatus {
+        self.status_for_window_inner(window, now_ms, Some(prices))
+    }
+
+    fn status_for_window_inner(
+        &self,
+        window: Window,
+        now_ms: i64,
+        prices: Option<&Prices>,
+    ) -> SourceStatus {
         let mut totals = UsageTotals::default();
         let usage = if self.status == Status::Found {
             let filtered = filter_window(&self.events, window, now_ms);
             filtered.iter().for_each(|event| totals.add_event(event));
-            usage_by_model(&filtered)
+            usage_by_model_inner(&filtered, prices, CacheFields::of(self.harness).read)
         } else {
             Vec::new()
         };
@@ -258,14 +280,40 @@ pub(crate) fn collect_harness_cached(
 
 /// Per-model token totals for `events`, sorted by model id.
 pub fn usage_by_model(events: &[UsageEvent]) -> Vec<ModelUsage> {
+    usage_by_model_inner(events, None, true)
+}
+
+/// Per-model token totals, estimated cost, and cache hit ratio for `events`, sorted by model id.
+pub fn usage_by_model_with_prices(
+    events: &[UsageEvent],
+    prices: &Prices,
+    report_cache_read: bool,
+) -> Vec<ModelUsage> {
+    usage_by_model_inner(events, Some(prices), report_cache_read)
+}
+
+fn usage_by_model_inner(
+    events: &[UsageEvent],
+    prices: Option<&Prices>,
+    report_cache_read: bool,
+) -> Vec<ModelUsage> {
     total_by_model(events)
         .into_iter()
-        .map(|(model, totals)| ModelUsage {
-            model,
-            input: totals.input,
-            output: totals.output,
-            cache_read: totals.cache_read,
-            cache_write: totals.cache_write,
+        .map(|(model, totals)| {
+            let cost_usd =
+                prices.and_then(|p| p.price(&model).map(|price| price.cost_usd(&totals)));
+            let cache_hit_ratio = report_cache_read
+                .then(|| cache::hit_ratio(&totals))
+                .flatten();
+            ModelUsage {
+                model,
+                input: totals.input,
+                output: totals.output,
+                cache_read: totals.cache_read,
+                cache_write: totals.cache_write,
+                cost_usd,
+                cache_hit_ratio,
+            }
         })
         .collect()
 }
