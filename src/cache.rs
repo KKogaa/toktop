@@ -3,7 +3,7 @@
 //! Which cache fields a harness reports is a property of its log format, not of the
 //! usage seen, so a harness that never reports a field shows `n/a`, never `0`.
 
-use crate::pricing::{builtin_price, Price};
+use crate::pricing::{Price, Prices};
 use crate::sources::Harness;
 use crate::usage::UsageTotals;
 
@@ -54,9 +54,9 @@ pub fn saved_usd(price: &Price, totals: &UsageTotals) -> f64 {
     totals.cache_read as f64 * (price.input - price.cache_read) / TOKENS_PER_PRICE_UNIT
 }
 
-/// [`saved_usd`] at the built-in price of `model`; `None` when it has no known price.
-pub fn model_saved_usd(model: &str, totals: &UsageTotals) -> Option<f64> {
-    builtin_price(model).map(|price| saved_usd(&price, totals))
+/// [`saved_usd`] at the effective price of `model`; `None` when it has no known price.
+pub fn model_saved_usd(prices: &Prices, model: &str, totals: &UsageTotals) -> Option<f64> {
+    prices.price(model).map(|price| saved_usd(&price, totals))
 }
 
 #[cfg(test)]
@@ -87,17 +87,21 @@ mod tests {
     #[test]
     fn savings_are_cache_reads_at_input_minus_cache_read_price() {
         // claude-opus-5-5: $4 input, $0.20 cache read per million tokens.
-        let saved = model_saved_usd("claude-opus-5-5", &prompt(1, 3_000_000)).unwrap();
+        let saved =
+            model_saved_usd(&Prices::builtin(), "claude-opus-5-5", &prompt(1, 3_000_000)).unwrap();
         assert!((saved - 11.4).abs() < 1e-9, "{saved}");
         assert_eq!(
-            model_saved_usd("claude-opus-5-5", &prompt(1_000_000, 0)),
+            model_saved_usd(&Prices::builtin(), "claude-opus-5-5", &prompt(1_000_000, 0)),
             Some(0.0)
         );
     }
 
     #[test]
     fn unpriced_model_has_no_savings() {
-        assert_eq!(model_saved_usd("mystery-model-1", &prompt(1, 1_000)), None);
+        assert_eq!(
+            model_saved_usd(&Prices::builtin(), "mystery-model-1", &prompt(1, 1_000)),
+            None
+        );
     }
 
     #[test]
