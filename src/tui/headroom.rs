@@ -2,7 +2,7 @@
 //! the selected window against its harness's limit.
 
 use ratatui::prelude::*;
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, Wrap};
+use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table};
 
 use super::overview::format_tokens;
 use crate::fleet::{Availability, Headroom, Meter, OutputUsage, Until};
@@ -29,19 +29,14 @@ pub fn render(
     frame.render_widget(block, area);
 
     let width = usize::from(inner.width.max(1));
-    let notice_height: usize = headroom
+    let notices: Vec<Line> = headroom
         .notices
         .iter()
-        .map(|n| n.chars().count().div_ceil(width).max(1))
-        .sum();
-    let notices = Paragraph::new(
-        headroom
-            .notices
-            .iter()
-            .map(|n| Line::from(n.as_str()).yellow())
-            .collect::<Vec<_>>(),
-    )
-    .wrap(Wrap { trim: false });
+        .flat_map(|n| wrap(n, width))
+        .map(|l| Line::from(l).yellow())
+        .collect();
+    let notice_height = notices.len();
+    let notices = Paragraph::new(notices);
     let [tabs_area, table_area, footer_area, notice_area] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(1),
@@ -108,10 +103,10 @@ fn table(
     Table::new(
         rows,
         [
-            Constraint::Length(12),
+            Constraint::Length(11),
             Constraint::Length(22),
             Constraint::Length(30),
-            Constraint::Length(24),
+            Constraint::Length(22),
             // The mark details give way first so the usage bar stays whole on narrow screens.
             Constraint::Fill(3),
             Constraint::Fill(2),
@@ -193,6 +188,33 @@ fn state_cells(
             )
         }
     }
+}
+
+/// Word-wrap `text` to `width` columns, hard-splitting words longer than a line, so the notice
+/// area is exactly as tall as the lines drawn in it.
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            let mut word: Vec<char> = word.chars().collect();
+            let used = line.chars().count();
+            if used > 0 && used + 1 + word.len() > width {
+                lines.push(std::mem::take(&mut line));
+            } else if used > 0 {
+                line.push(' ');
+            }
+            while line.chars().count() + word.len() > width {
+                let room = width - line.chars().count();
+                line.extend(word.drain(..room));
+                lines.push(std::mem::take(&mut line));
+            }
+            line.extend(word);
+        }
+        lines.push(line);
+    }
+    lines
 }
 
 /// `90_000` -> `1m`, `5_400_000` -> `1h 30m`, `2 days` -> `2d 0h`.

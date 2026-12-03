@@ -69,12 +69,18 @@ impl OutputUsage {
         Self(by_harness)
     }
 
-    /// Output of every model id on `harness` that matches the fleet-route glob `pattern`.
+    /// Output of every model id on `harness` that matches `pattern`: a fleet-route glob, or a
+    /// short alias (no `*` or `-`) matching a whole segment of the id (`opus` matches
+    /// `claude-opus-5-5`, `flash` matches `gemini-3-flash`).
     pub fn model(&self, harness: &str, pattern: &str) -> u64 {
+        let alias = !pattern.contains(['*', '-']);
         self.0.get(harness).map_or(0, |models| {
             models
                 .iter()
-                .filter(|(id, _)| glob_match(pattern, id))
+                .filter(|(id, _)| {
+                    glob_match(pattern, id)
+                        || (alias && id.split(['-', '/']).any(|part| part == pattern))
+                })
                 .map(|(_, n)| n)
                 .sum()
         })

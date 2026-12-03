@@ -368,3 +368,92 @@ fn missing_models_file_shows_path_and_error() {
     );
     assert!(notice.contains("No such file or directory"), "{notice}");
 }
+
+#[test]
+fn short_aliases_match_whole_segments_of_logged_model_ids() {
+    let data = vec![
+        source(
+            Harness::ClaudeCode,
+            vec![
+                event(Harness::ClaudeCode, "claude-opus-5-5", 1, 100),
+                event(Harness::ClaudeCode, "claude-sonnet-4", 1, 20),
+                event(Harness::ClaudeCode, "claude-opusx-1", 1, 7),
+            ],
+        ),
+        source(
+            Harness::Agy,
+            vec![
+                event(Harness::Agy, "gemini-3-flash", 1, 5),
+                event(Harness::Agy, "gemini-4-neon-medium", 1, 9),
+            ],
+        ),
+    ];
+    let usage = OutputUsage::from_collected(&data, Window::H5, now());
+    assert_eq!(
+        usage.model("claude-code", "opus"),
+        100,
+        "not claude-opusx-1"
+    );
+    assert_eq!(usage.model("claude-code", "sonnet"), 20);
+    assert_eq!(usage.model("agy", "flash"), 5);
+    assert_eq!(usage.model("agy", "neon"), 9);
+    assert_eq!(
+        usage.model("agy", "gemini-4-neon"),
+        0,
+        "a hyphenated name without * stays an exact match"
+    );
+}
+
+#[test]
+fn wrap_breaks_on_words_and_splits_long_tokens() {
+    assert_eq!(headroom::wrap("ab cd ef", 5), vec!["ab cd", "ef"]);
+    assert_eq!(headroom::wrap("x abcdefgh", 4), vec!["x", "abcd", "efgh"]);
+    assert_eq!(headroom::wrap("", 4), vec![""]);
+    assert_eq!(headroom::wrap("a\nb", 10), vec!["a", "b"]);
+}
+
+#[test]
+fn long_path_parse_error_is_not_clipped_at_minimum_width() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let models = home
+        .path()
+        .join("a-rather-long-directory-name/nested/fleet-models.json");
+    fs::create_dir_all(models.parent().unwrap()).unwrap();
+    fs::write(&models, "{\"allowed\": {not json").unwrap();
+    let paths = FleetPaths::resolve(&roots, Some(models.clone().into_os_string()), None);
+    let mut h = Headroom::load(&paths, now());
+    // A row so the state column can be checked at the minimum width.
+    h.models.push(toktop::fleet::ModelHeadroom {
+        harness: "claude-code".to_owned(),
+        model: "opus".to_owned(),
+        availability: toktop::fleet::Availability::Ok,
+    });
+
+    let mut terminal = Terminal::new(TestBackend::new(tui::MIN_WIDTH, 16)).unwrap();
+    terminal
+        .draw(|frame| headroom::render(frame, frame.area(), &h, Window::H5, Some(&[]), now()))
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    let rows: Vec<String> = (0..buf.area.height)
+        .map(|y| {
+            (1..buf.area.width - 1)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect();
+    let text: String = rows
+        .iter()
+        .map(|r| r.trim_end())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        text.contains("key must be a string at line 1 column 14; no models to show"),
+        "{}",
+        rows.join("\n")
+    );
+    let opus = line(&rows, "opus");
+    assert!(opus.contains(" ok"), "{opus}");
+}
