@@ -11,7 +11,7 @@ Backlog: GitHub Project **toktop** (owner `KKogaa`), issues in `KKogaa/toktop`.
 |---|---|
 | Install toolchain | `rustup show` (reads `rust-toolchain.toml`, 1.81.0) |
 | Dev (dashboard) | `cargo run` / `cargo run -- --interval 5` |
-| Dev (report) | `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` |
+| Dev (report) | `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` / `cargo run -- projects --json` / `cargo run -- sessions --project <name> --json` |
 | Format | `cargo fmt --all` (CI: `cargo fmt --all --check`) |
 | Lint | `cargo clippy --all-targets --locked -- -D warnings` |
 | Test | `cargo test --locked` |
@@ -38,7 +38,8 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/sources/` — one module per harness (`claude.rs`, `agy.rs`, `opencode.rs`) that turns local
   logs into usage events. `mod.rs` holds `Harness`, `Roots`, detection and `collect` (reads every
   source once; `CollectedSource::status_for_window` filters the collected events per window).
-- `src/usage.rs` — `UsageEvent` type, per-model total aggregation, `Window` (5h/24h/7d/30d/all),
+- `src/usage.rs` — `UsageEvent` type, per-model total aggregation, per-project and per-session
+  (`usage_by_session_*`, reusable by the TUI) aggregation, `Window` (5h/24h/7d/30d/all),
   window filtering and a small RFC3339 timestamp parser (no date crate, keeps MSRV 1.81).
 - `src/pricing/` — built-in price table (`builtin.rs`, one source per entry), user overrides
   from `pricing.toml` (`overrides.rs`, `$XDG_CONFIG_HOME` aware), glob lookup (`Prices`) and cost estimate.
