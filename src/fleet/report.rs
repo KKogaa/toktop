@@ -1,0 +1,134 @@
+//! Serializable headroom summary for `toktop summary --json`.
+
+use serde::Serialize;
+
+use super::{Availability, Headroom, Meter, OutputUsage, Until};
+use crate::sources::CollectedSource;
+use crate::usage::Window;
+
+/// Whether fleet-route will route to a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelState {
+    Ok,
+    Exhausted,
+}
+
+/// Serializable headroom and routing state for one allowed model from `fleet-models.json`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModelHeadroomReport {
+    pub harness: String,
+    pub model: String,
+    pub window: Window,
+    pub used: u64,
+    pub limit: Option<u64>,
+    pub percent: Option<f64>,
+    pub warning: bool,
+    pub state: ModelState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub marked_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Headroom {
+    /// Build per-model headroom rows for JSON output, or `None` when `fleet-models.json` could
+    /// not be read.
+    ///
+    /// When `window` is `Some(w)`, every model is measured in `w`. When `window` is `None`, each
+    /// harness uses its tightest configured limit window (highest `used / limit` ratio, ties broken
+    /// by shortest window), falling back to `Window::All` when the harness has no limits.
+    pub fn report(
+        &self,
+        collected: &[CollectedSource],
+        window: Option<Window>,
+        now_ms: i64,
+    ) -> Option<Vec<ModelHeadroomReport>> {
+        if !self.models_loaded {
+            return None;
+        }
+        let usages: Vec<(Window, OutputUsage)> = match window {
+            Some(w) => vec![(w, OutputUsage::from_collected(collected, w, now_ms))],
+            None => Window::ALL
+                .iter()
+                .map(|&w| (w, OutputUsage::from_collected(collected, w, now_ms)))
+                .collect(),
+        };
+
+        let entries = self
+            .models
+            .iter()
+            .map(|m| {
+                let (w, usage) = match window {
+                    Some(_) => (&usages[0].0, &usages[0].1),
+                    None => self.pick_window(&m.harness, &usages),
+                };
+                let used = usage.model(&m.harness, &m.model);
+                let meter = self.meter(&m.harness, used, *w);
+                let (limit, warning) = match meter {
+                    Meter::NoLimit { .. } => (None, false),
+                    Meter::Limited { limit, warning, .. } => (Some(limit), warning),
+                };
+                let percent = meter.ratio().map(|r| r * 100.0);
+                let (state, mark_key, marked_at, until, reason) = match &m.availability {
+                    Availability::Ok => (ModelState::Ok, None, None, None, None),
+                    Availability::Exhausted { key, mark } => {
+                        let until = match &mark.until {
+                            Until::At(t) => Some(t.clone()),
+                            Until::Unknown | Until::Missing => None,
+                        };
+                        (
+                            ModelState::Exhausted,
+                            Some(key.clone()),
+                            mark.at.clone(),
+                            until,
+                            mark.reason.clone(),
+                        )
+                    }
+                };
+                ModelHeadroomReport {
+                    harness: m.harness.clone(),
+                    model: m.model.clone(),
+                    window: *w,
+                    used,
+                    limit,
+                    percent,
+                    warning,
+                    state,
+                    mark_key,
+                    marked_at,
+                    until,
+                    reason,
+                }
+            })
+            .collect();
+
+        Some(entries)
+    }
+
+    fn pick_window<'a>(
+        &self,
+        harness: &str,
+        usages: &'a [(Window, OutputUsage)],
+    ) -> (&'a Window, &'a OutputUsage) {
+        let mut best: Option<(f64, &'a Window, &'a OutputUsage)> = None;
+        for (w, usage) in usages {
+            let meter = self.meter(harness, usage.harness(harness), *w);
+            if let Some(ratio) = meter.ratio() {
+                if best.map_or(true, |(best_ratio, _, _)| ratio > best_ratio) {
+                    best = Some((ratio, w, usage));
+                }
+            }
+        }
+        best.map(|(_, w, usage)| (w, usage)).unwrap_or_else(|| {
+            usages
+                .last()
+                .map(|(w, u)| (w, u))
+                .expect("usages is non-empty")
+        })
+    }
+}
