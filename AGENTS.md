@@ -25,7 +25,7 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/main.rs` — thin binary: parse args, call `cli::run`.
 - `src/lib.rs` — library root; shared by the binary and `tests/`.
 - `src/cli.rs` — clap commands and text/JSON report output.
-- `src/tui/` — ratatui dashboard, one file per view (`home.rs` quota cockpit = default view, fed by `App.quota` from the `Refresher`; `overview.rs` per-model token table, reached with `t`, `projects.rs`, `sessions.rs`, `headroom.rs`, `route.rs`)
+- `src/tui/` — ratatui dashboard, one file per view (`home.rs` quota cockpit = default view, fed by `App.quota` from the `Refresher`; `overview.rs` per-model token table, reached with `t`, `projects.rs`, `sessions.rs`, `headroom.rs` (quota gauges from `App::quota` next to fleet-route state, mismatch flags, output-token meter only where fleet-models.json sets a limit), `route.rs`)
   plus `chrome.rs` (shared header with window tabs, footer key strip that drops low-rank keys first), `theme.rs` (semantic `Tone` styles, no colour literals in views, `NO_COLOR` aware), `widgets.rs` (pure `gauge_line`), `help.rs` (overlay built from `KEYMAP`) and `refresh.rs` (background per-harness refresh collector and stale-marker merge); `mod.rs`
   holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `w` worktrees apart/rolled up (projects), `t` tokens, `j`/`k`/`Up`/`Down` select, `Enter` drill into sessions/details, `h` headroom, `r` route preview, `?` help overlay (Esc/`?` closes), `q`/Esc
   back or quit), the minimum-size check and the loop, which collects on a background thread (start, window
