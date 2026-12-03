@@ -329,6 +329,7 @@ fn invalid_models_file_shows_path_and_parse_error_and_toktop_keeps_working() {
         view: View::Headroom,
         window: Window::H5,
         collected: Some(data),
+        ..App::default()
     };
     let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
     terminal
