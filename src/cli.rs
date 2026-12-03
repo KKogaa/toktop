@@ -10,7 +10,11 @@ use serde::Serialize;
 use crate::cache::{hit_ratio, model_saved_usd, saved_usd, CacheFields};
 use crate::pricing::{config_path, CostEstimate, Prices};
 use crate::sources::{self, Harness, ModelUsage, Roots, SourceStatus, Status};
-use crate::usage::{event_in_window, now_ms, UsageEvent, UsageTotals, Window};
+use crate::usage::{
+    event_in_window, now_ms, usage_by_project_in_window_with_prices,
+    usage_by_session_in_window_with_prices, ProjectUsage, SessionUsage, UsageEvent, UsageTotals,
+    Window,
+};
 use crate::JSON_SCHEMA_VERSION;
 
 #[derive(Debug, Parser)]
@@ -48,6 +52,99 @@ pub enum Command {
         #[arg(long)]
         window: Option<Window>,
     },
+    /// Print token usage and estimated cost per project.
+    Projects {
+        /// Print machine-readable JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+        /// Limit report to one time window (5h, 24h, 7d, 30d, all). Defaults to all.
+        #[arg(long)]
+        window: Option<Window>,
+    },
+    /// Print token usage and estimated cost per session of one project.
+    Sessions {
+        /// Project name, as listed by `toktop projects`.
+        #[arg(long)]
+        project: String,
+        /// Print machine-readable JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+        /// Limit report to one time window (5h, 24h, 7d, 30d, all). Defaults to all.
+        #[arg(long)]
+        window: Option<Window>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProjectsReport {
+    pub schema_version: u32,
+    pub window: Window,
+    /// Source status for the window, including per-harness `warnings`.
+    pub harnesses: Vec<SourceStatus>,
+    pub projects: Vec<ProjectUsage>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SessionsReport {
+    pub schema_version: u32,
+    pub window: Window,
+    pub project: String,
+    /// Source status for the window, including per-harness `warnings`.
+    pub harnesses: Vec<SourceStatus>,
+    pub sessions: Vec<SessionUsage>,
+}
+
+fn harness_statuses(
+    collected: &[sources::CollectedSource],
+    window: Window,
+    now_ms: i64,
+) -> Vec<SourceStatus> {
+    collected
+        .iter()
+        .map(|src| src.status_for_window(window, now_ms))
+        .collect()
+}
+
+/// Build the per-project report as of `now_ms`; the window defaults to `all`.
+pub fn projects_at(
+    roots: &Roots,
+    window: Option<Window>,
+    prices: &Prices,
+    now_ms: i64,
+) -> ProjectsReport {
+    let collected = sources::collect(roots);
+    let window = window.unwrap_or(Window::All);
+    ProjectsReport {
+        schema_version: JSON_SCHEMA_VERSION,
+        window,
+        harnesses: harness_statuses(&collected, window, now_ms),
+        projects: usage_by_project_in_window_with_prices(&collected, window, now_ms, prices),
+    }
+}
+
+/// Build the per-session report for `project` as of `now_ms`; the window defaults to `all`.
+/// Fails when the project has no usage in the window.
+pub fn sessions_at(
+    roots: &Roots,
+    project: &str,
+    window: Option<Window>,
+    prices: &Prices,
+    now_ms: i64,
+) -> anyhow::Result<SessionsReport> {
+    let collected = sources::collect(roots);
+    let window = window.unwrap_or(Window::All);
+    let sessions =
+        usage_by_session_in_window_with_prices(&collected, window, now_ms, Some(project), prices);
+    if sessions.is_empty() {
+        anyhow::bail!("project {project:?} not found in window {window}");
+    }
+    Ok(SessionsReport {
+        schema_version: JSON_SCHEMA_VERSION,
+        window,
+        project: project.to_owned(),
+        harnesses: harness_statuses(&collected, window, now_ms),
+        sessions,
+    })
 }
 
 /// Token totals for one time window across all harnesses.
@@ -128,7 +225,96 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Some(Command::Projects { json, window }) => {
+            let (prices, notice) = Prices::load_or_builtin(&config_path(&roots));
+            if let Some(notice) = notice {
+                eprintln!("warning: {notice}");
+            }
+            let report = projects_at(&roots, window, &prices, now_ms());
+            let mut out = std::io::stdout().lock();
+            if json {
+                serde_json::to_writer_pretty(&mut out, &report)?;
+                writeln!(out)?;
+            } else {
+                let rows = report
+                    .projects
+                    .iter()
+                    .map(|p| (p.project.as_str(), p.totals, p.cost_usd, &p.unpriced_models));
+                write_usage_table(&mut out, "project", rows)?;
+                write_warnings(&mut out, &report.harnesses)?;
+            }
+            Ok(())
+        }
+        Some(Command::Sessions {
+            project,
+            json,
+            window,
+        }) => {
+            let (prices, notice) = Prices::load_or_builtin(&config_path(&roots));
+            if let Some(notice) = notice {
+                eprintln!("warning: {notice}");
+            }
+            let report = sessions_at(&roots, &project, window, &prices, now_ms())?;
+            let mut out = std::io::stdout().lock();
+            if json {
+                serde_json::to_writer_pretty(&mut out, &report)?;
+                writeln!(out)?;
+            } else {
+                let rows = report
+                    .sessions
+                    .iter()
+                    .map(|s| (s.session.as_str(), s.totals, s.cost_usd, &s.unpriced_models));
+                write_usage_table(&mut out, "session", rows)?;
+                write_warnings(&mut out, &report.harnesses)?;
+            }
+            Ok(())
+        }
     }
+}
+
+/// Table of tokens and estimated cost per project or session (`n/a` = no known price).
+fn write_usage_table<'a>(
+    out: &mut impl Write,
+    label: &str,
+    rows: impl Iterator<Item = (&'a str, UsageTotals, Option<f64>, &'a BTreeSet<String>)>,
+) -> std::io::Result<()> {
+    writeln!(
+        out,
+        "{label:<LABEL_WIDTH$}  {:>12}  {:>12}  {:>10}",
+        "tokens", "output", "est. cost"
+    )?;
+    let mut unpriced = BTreeSet::new();
+    for (name, totals, cost, missing) in rows {
+        let cost = cost.map_or_else(|| "n/a".to_string(), format_usd);
+        writeln!(
+            out,
+            "{name:<LABEL_WIDTH$}  {:>12}  {:>12}  {cost:>10}",
+            totals.total(),
+            totals.output
+        )?;
+        unpriced.extend(missing.iter().cloned());
+    }
+    if !unpriced.is_empty() {
+        let models: Vec<&str> = unpriced.iter().map(String::as_str).collect();
+        writeln!(
+            out,
+            "note: est. cost excludes models with no known price: {}",
+            models.join(", ")
+        )?;
+    }
+    Ok(())
+}
+
+fn write_warnings(out: &mut impl Write, harnesses: &[SourceStatus]) -> std::io::Result<()> {
+    for h in harnesses.iter().filter(|h| h.warnings > 0) {
+        writeln!(
+            out,
+            "{}: {} malformed or unreadable input warnings",
+            h.harness.name(),
+            h.warnings
+        )?;
+    }
+    Ok(())
 }
 
 const LABEL_WIDTH: usize = 30;

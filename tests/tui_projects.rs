@@ -486,3 +486,37 @@ fn projects_view_uses_pricing_toml_overrides() {
     assert!(out.contains("$2.00"), "override price missing:\n{out}");
     assert!(!out.contains("n/a"), "unexpected n/a:\n{out}");
 }
+
+#[test]
+fn usage_by_session_splits_per_session_and_filters_by_project() {
+    use toktop::pricing::Prices;
+    use toktop::usage::usage_by_session_with_prices;
+
+    let mut a1 = event(Harness::ClaudeCode, "app", "claude-opus-5-5", 3, 100);
+    a1.session = "s-a".to_owned();
+    let mut a2 = event(Harness::ClaudeCode, "app", "claude-opus-5-5", 1, 50);
+    a2.session = "s-a".to_owned();
+    let mut b = event(Harness::ClaudeCode, "app", "mystery-model", 2, 500);
+    b.session = "s-b".to_owned();
+    let mut other = event(Harness::Opencode, "", "claude-opus-5-5", 2, 1);
+    other.session = "s-c".to_owned();
+    let events = [a1, a2, b, other];
+    let prices = Prices::builtin();
+
+    let app = usage_by_session_with_prices(&events, Some("app"), &prices);
+    let ids: Vec<&str> = app.iter().map(|s| s.session.as_str()).collect();
+    assert_eq!(ids, ["s-b", "s-a"]);
+    assert_eq!(app[0].cost_usd, None);
+    assert!(app[0].unpriced_models.contains("mystery-model"));
+    assert_eq!(app[1].totals.input, 150);
+    assert_eq!(app[1].last_activity, ts(1));
+    assert!(app[1].cost_usd.unwrap() > 0.0);
+
+    let unattributed = usage_by_session_with_prices(&events, Some("unattributed"), &prices);
+    assert_eq!(unattributed.len(), 1);
+    assert_eq!(unattributed[0].harness, Harness::Opencode);
+    assert_eq!(
+        usage_by_session_with_prices(&events, None, &prices).len(),
+        3
+    );
+}
