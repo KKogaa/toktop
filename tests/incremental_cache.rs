@@ -435,6 +435,42 @@ fn opencode_legacy_json_reuses_unchanged_and_reparses_modified() {
 }
 
 #[test]
+fn tui_refresh_rebuilds_corrupt_cache_and_warms_subsequent_runs() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let claude_dir = home.path().join(".claude/projects/demo");
+    fs::create_dir_all(&claude_dir).unwrap();
+    fs::write(
+        claude_dir.join("s1.jsonl"),
+        claude_line("msg-1", "req-1", 600, 60),
+    )
+    .unwrap();
+
+    let path = cache_path(&roots);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, b"corrupt-tui-cache").unwrap();
+
+    let refreshes = toktop::tui::refresh::collect_all(&roots);
+    let claude = refreshes
+        .into_iter()
+        .find(|r| r.harness == Harness::ClaudeCode)
+        .unwrap()
+        .result
+        .unwrap();
+    assert_eq!(claude.events.len(), 1);
+    assert_eq!(claude.events[0].input, 600);
+
+    // TUI refresh must have rebuilt a valid cache file that subsequent runs reuse cleanly.
+    let (warm, warm_stats) = sources::collect_with_stats(&roots);
+    assert!(!warm_stats.rebuilt);
+    assert_eq!(warm_stats.files_reused, 1);
+    assert_eq!(warm_stats.bytes_parsed, 0);
+    assert_eq!(totals_for(&warm, Harness::ClaudeCode).input, 600);
+}
+
+#[test]
 fn resolve_cache_path_respects_xdg_cache_home_and_falls_back() {
     let roots = Roots {
         home: "/home/tester".into(),

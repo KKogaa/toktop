@@ -166,77 +166,94 @@ pub fn collect_with_stats(roots: &Roots) -> (Vec<CollectedSource>, CacheStats) {
         ..CacheStats::default()
     };
 
-    let collected = detect(roots)
-        .into_iter()
-        .map(|source| {
-            let mut collected = CollectedSource {
-                harness: source.harness,
-                status: source.status,
-                paths: source.paths,
-                events: Vec::new(),
-                warnings: 0,
-                hint: None,
-            };
-            if collected.status != Status::Found {
-                match collected.harness {
-                    Harness::ClaudeCode => {
-                        if !usage_cache.claude_files.is_empty() {
-                            usage_cache.claude_files.clear();
-                            usage_cache.mark_dirty();
-                        }
-                    }
-                    Harness::Agy => {
-                        if !usage_cache.agy_files.is_empty() {
-                            usage_cache.agy_files.clear();
-                            usage_cache.mark_dirty();
-                        }
-                    }
-                    Harness::Opencode => {
-                        if !usage_cache.opencode_dbs.is_empty()
-                            || !usage_cache.opencode_legacy_files.is_empty()
-                        {
-                            usage_cache.opencode_dbs.clear();
-                            usage_cache.opencode_legacy_files.clear();
-                            usage_cache.mark_dirty();
-                        }
-                    }
-                }
-                return collected;
-            }
-            match collected.harness {
-                Harness::ClaudeCode => {
-                    let result =
-                        claude::collect_cached(&collected.paths[0], &mut usage_cache, &mut stats);
-                    collected.warnings = result.warnings;
-                    collected.events = result.events;
-                }
-                Harness::Agy => {
-                    let result =
-                        agy::collect_all_cached(&collected.paths, &mut usage_cache, &mut stats);
-                    collected.warnings = result.warnings;
-                    collected.events = result.events;
-                }
-                Harness::Opencode => {
-                    let result = opencode::collect_all_cached(
-                        &collected.paths,
-                        &mut usage_cache,
-                        &mut stats,
-                    );
-                    collected.warnings = result.warnings;
-                    if let Some(hint) = result.unsupported_schema {
-                        collected.status = Status::UnsupportedSchema;
-                        collected.hint = Some(hint);
-                    } else {
-                        collected.events = result.events;
-                    }
-                }
-            }
-            collected
-        })
+    let collected = Harness::ALL
+        .iter()
+        .map(|&harness| collect_harness_cached(roots, harness, &mut usage_cache, &mut stats))
         .collect();
 
     let _ = usage_cache.save_if_dirty(&cache_file);
     (collected, stats)
+}
+
+/// Detect and collect usage events for one harness using `usage_cache`.
+pub(crate) fn collect_harness_cached(
+    roots: &Roots,
+    harness: Harness,
+    usage_cache: &mut UsageCache,
+    stats: &mut CacheStats,
+) -> CollectedSource {
+    let paths: Vec<PathBuf> = roots
+        .candidates(harness)
+        .into_iter()
+        .filter(|p| p.exists())
+        .collect();
+    if paths.is_empty() {
+        match harness {
+            Harness::ClaudeCode => {
+                if !usage_cache.claude_files.is_empty() {
+                    usage_cache.claude_files.clear();
+                    usage_cache.mark_dirty();
+                }
+            }
+            Harness::Agy => {
+                if !usage_cache.agy_files.is_empty() {
+                    usage_cache.agy_files.clear();
+                    usage_cache.mark_dirty();
+                }
+            }
+            Harness::Opencode => {
+                if !usage_cache.opencode_dbs.is_empty()
+                    || !usage_cache.opencode_legacy_files.is_empty()
+                {
+                    usage_cache.opencode_dbs.clear();
+                    usage_cache.opencode_legacy_files.clear();
+                    usage_cache.mark_dirty();
+                }
+            }
+        }
+        return CollectedSource {
+            harness,
+            status: Status::NotFound,
+            paths,
+            events: Vec::new(),
+            warnings: 0,
+            hint: None,
+        };
+    }
+
+    let mut collected = CollectedSource {
+        harness,
+        status: Status::Found,
+        paths,
+        events: Vec::new(),
+        warnings: 0,
+        hint: None,
+    };
+
+    match harness {
+        Harness::ClaudeCode => {
+            let result = claude::collect_cached(&collected.paths[0], usage_cache, stats);
+            collected.warnings = result.warnings;
+            collected.events = result.events;
+        }
+        Harness::Agy => {
+            let result = agy::collect_all_cached(&collected.paths, usage_cache, stats);
+            collected.warnings = result.warnings;
+            collected.events = result.events;
+        }
+        Harness::Opencode => {
+            let result = opencode::collect_all_cached(&collected.paths, usage_cache, stats);
+            collected.warnings = result.warnings;
+            if let Some(hint) = result.unsupported_schema {
+                collected.status = Status::UnsupportedSchema;
+                collected.hint = Some(hint);
+            } else {
+                collected.events = result.events;
+            }
+        }
+    }
+
+    collected
 }
 
 /// Per-model token totals for `events`, sorted by model id.
