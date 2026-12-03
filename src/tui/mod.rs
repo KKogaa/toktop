@@ -121,7 +121,7 @@ pub fn action_for(code: KeyCode) -> Option<Action> {
         .map(|(_, action)| *action)
 }
 
-/// `1-5 window  [ ] cycle  p projects  h headroom  q quit`
+/// `1-5 window  [ ] cycle  p projects  h headroom  ? help  q quit`
 pub fn key_hint() -> String {
     KEYMAP
         .iter()
