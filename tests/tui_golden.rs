@@ -320,6 +320,54 @@ fn projects_golden_frames() {
     check_all_sizes("projects", &app(View::Projects));
 }
 
+fn app_with_worktree() -> App {
+    let mut a = app(View::Projects);
+    let wt = event(
+        Harness::ClaudeCode,
+        "claude-sonnet-4",
+        "/home/u/.ao/data/worktrees/big/big-12",
+        "s-5",
+        18,
+        6_000,
+    );
+    a.collected.as_mut().unwrap()[0].events.push(wt);
+    a
+}
+
+#[test]
+fn projects_rollup_golden_frames() {
+    check_all_sizes("projects_rollup", &app_with_worktree());
+}
+
+#[test]
+fn projects_worktrees_golden_frames() {
+    let mut a = app_with_worktree();
+    a.handle_key_at(KeyCode::Char('w'), now());
+    check_all_sizes("projects_worktrees", &a);
+}
+
+#[test]
+fn projects_empty_golden_frames() {
+    let mut a = app(View::Projects);
+    a.collected = Some(vec![source(
+        Harness::ClaudeCode,
+        Status::Found,
+        vec![UsageEvent {
+            timestamp: "2026-01-01T00:00:00Z".to_owned(),
+            ..event(
+                Harness::ClaudeCode,
+                "claude-sonnet-4",
+                "/work/old",
+                "s-9",
+                0,
+                1_000,
+            )
+        }],
+    )]);
+    a.window = Window::H5;
+    check_all_sizes("projects_empty", &a);
+}
+
 #[test]
 fn sessions_golden_frames() {
     let mut a = app(View::Projects);
