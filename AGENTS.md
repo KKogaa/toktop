@@ -11,7 +11,7 @@ Backlog: GitHub Project **toktop** (owner `KKogaa`), issues in `KKogaa/toktop`.
 |---|---|
 | Install toolchain | `rustup show` (reads `rust-toolchain.toml`, 1.81.0) |
 | Dev (dashboard) | `cargo run` / `cargo run -- --interval 5` |
-| Dev (report) | `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` / `cargo run -- projects --json` / `cargo run -- sessions --project <name> --json` |
+| Dev (report) | `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` / `cargo run -- projects --json` / `cargo run -- sessions --project <name> --json` / `cargo run -- route --json` |
 | Format | `cargo fmt --all` (CI: `cargo fmt --all --check`) |
 | Lint | `cargo clippy --all-targets --locked -- -D warnings` |
 | Test | `cargo test --locked` |
