@@ -1,8 +1,11 @@
-//! Serializable headroom summary for `toktop summary --json`.
+//! Serializable fleet reports for `toktop summary --json` and `toktop route --json`.
 
 use serde::Serialize;
 
-use super::{Availability, Headroom, Meter, OutputUsage, Until};
+use super::{
+    Availability, CandidateStatus, Headroom, Meter, OutputUsage, RoleRoute, RouteCandidate,
+    RoutePreview, Until,
+};
 use crate::sources::CollectedSource;
 use crate::usage::Window;
 
@@ -131,4 +134,132 @@ impl Headroom {
                 .expect("usages is non-empty")
         })
     }
+}
+
+/// One candidate in a role's fallback chain (after the picked candidate).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RouteCandidateReport {
+    pub harness: String,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub eligible: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// One candidate skipped before the picked candidate (or when no candidate is eligible).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SkippedCandidateReport {
+    pub harness: String,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub reason: String,
+}
+
+/// Serializable routing decision and fallback chain for one role.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RoleRouteReport {
+    pub role: String,
+    pub agents: Vec<String>,
+    pub harness: Option<String>,
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub fallback: Vec<RouteCandidateReport>,
+    pub skipped: Vec<SkippedCandidateReport>,
+}
+
+impl RoutePreview {
+    /// Build per-role route rows for JSON output, or `None` when `fleet-models.json` could not
+    /// be read.
+    pub fn report(&self) -> Option<Vec<RoleRouteReport>> {
+        if !self.models_loaded {
+            return None;
+        }
+        Some(self.roles.iter().map(RoleRouteReport::from_route).collect())
+    }
+}
+
+impl RoleRouteReport {
+    fn from_route(route: &RoleRoute) -> Self {
+        let (harness, model, effort, reason) = match route.picked() {
+            Some(picked) => (
+                Some(picked.harness.clone()),
+                Some(picked.model.clone()),
+                picked.effort.clone(),
+                None,
+            ),
+            None => (None, None, None, Some(no_eligible_reason(route))),
+        };
+
+        let fallback = route
+            .fallback_chain()
+            .map(RouteCandidateReport::from_candidate)
+            .collect();
+
+        let skipped = route
+            .skipped_before_pick()
+            .filter_map(SkippedCandidateReport::from_candidate)
+            .collect();
+
+        Self {
+            role: route.role.clone(),
+            agents: route.agents.clone(),
+            harness,
+            model,
+            effort,
+            reason,
+            fallback,
+            skipped,
+        }
+    }
+}
+
+impl RouteCandidateReport {
+    fn from_candidate(cand: &RouteCandidate) -> Self {
+        let (eligible, reason) = match &cand.status {
+            CandidateStatus::Picked | CandidateStatus::Fallback => (true, None),
+            CandidateStatus::Skipped { reason } => (false, Some(reason.clone())),
+        };
+        Self {
+            harness: cand.harness.clone(),
+            model: cand.model.clone(),
+            effort: cand.effort.clone(),
+            eligible,
+            reason,
+        }
+    }
+}
+
+impl SkippedCandidateReport {
+    fn from_candidate(cand: &RouteCandidate) -> Option<Self> {
+        let CandidateStatus::Skipped { reason } = &cand.status else {
+            return None;
+        };
+        Some(Self {
+            harness: cand.harness.clone(),
+            model: cand.model.clone(),
+            effort: cand.effort.clone(),
+            reason: reason.clone(),
+        })
+    }
+}
+
+fn no_eligible_reason(route: &RoleRoute) -> String {
+    if route.candidates.is_empty() {
+        return "no candidates configured".to_owned();
+    }
+    let details: Vec<String> = route
+        .candidates
+        .iter()
+        .map(|c| match &c.status {
+            CandidateStatus::Skipped { reason } => format!("{}: {reason}", c.label()),
+            _ => c.label(),
+        })
+        .collect();
+    format!("no eligible model: {}", details.join("; "))
 }

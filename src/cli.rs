@@ -8,7 +8,9 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use crate::cache::{hit_ratio, model_saved_usd, saved_usd, CacheFields};
-use crate::fleet::{FleetPaths, Headroom, ModelHeadroomReport};
+use crate::fleet::{
+    FleetPaths, Headroom, ModelHeadroomReport, RoleRouteReport, RouteCandidateReport, RoutePreview,
+};
 use crate::pricing::{config_path, CostEstimate, Prices};
 use crate::sources::{self, Harness, ModelUsage, Roots, SourceStatus, Status};
 use crate::usage::{
@@ -73,6 +75,12 @@ pub enum Command {
         /// Limit report to one time window (5h, 24h, 7d, 30d, all). Defaults to all.
         #[arg(long)]
         window: Option<Window>,
+    },
+    /// Print which model fleet-route would pick for each role and its fallback chain.
+    Route {
+        /// Print machine-readable JSON instead of a table.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -170,6 +178,33 @@ pub struct Summary {
     pub headroom: Option<Vec<ModelHeadroomReport>>,
     /// Non-fatal errors encountered while reading fleet configuration or state.
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RouteReport {
+    pub schema_version: u32,
+    /// Per-role routing decisions in canonical order, or `None` when `fleet-models.json`
+    /// could not be read.
+    pub roles: Option<Vec<RoleRouteReport>>,
+    /// Non-fatal errors encountered while reading fleet configuration or state.
+    pub warnings: Vec<String>,
+}
+
+/// Build the route preview report as of `now_ms`.
+pub fn route_at(roots: &Roots, now_ms: i64) -> RouteReport {
+    route_with_fleet(roots, now_ms, &FleetPaths::from_env(roots))
+}
+
+/// Build the route preview report as of `now_ms` using explicit fleet-route paths.
+pub fn route_with_fleet(roots: &Roots, now_ms: i64, fleet_paths: &FleetPaths) -> RouteReport {
+    let collected = sources::collect(roots);
+    let preview = RoutePreview::load(fleet_paths, Some(&collected), now_ms);
+    let roles = preview.report();
+    RouteReport {
+        schema_version: JSON_SCHEMA_VERSION,
+        roles,
+        warnings: preview.notices,
+    }
 }
 
 pub fn summary(roots: &Roots) -> Summary {
@@ -306,6 +341,60 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Some(Command::Route { json }) => {
+            let report = route_with_fleet(&roots, now_ms(), &FleetPaths::from_env(&roots));
+            let mut out = std::io::stdout().lock();
+            if json {
+                serde_json::to_writer_pretty(&mut out, &report)?;
+                writeln!(out)?;
+            } else {
+                write_route_table(&mut out, &report)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn write_route_table(out: &mut impl Write, report: &RouteReport) -> std::io::Result<()> {
+    if let Some(roles) = &report.roles {
+        if roles.is_empty() {
+            writeln!(out, "no roles configured in fleet-models.json")?;
+        } else {
+            writeln!(out, "{:<12}  {:<34}  fallback chain", "role", "picked")?;
+            for role in roles {
+                let picked = match (&role.harness, &role.model, &role.effort) {
+                    (Some(h), Some(m), Some(e)) => format!("{h} {m} ({e})"),
+                    (Some(h), Some(m), None) => format!("{h} {m}"),
+                    _ => "no eligible model".to_owned(),
+                };
+                let fallback = if role.fallback.is_empty() {
+                    "none".to_owned()
+                } else {
+                    role.fallback
+                        .iter()
+                        .map(format_route_candidate)
+                        .collect::<Vec<_>>()
+                        .join(" -> ")
+                };
+                writeln!(out, "{:<12}  {:<34}  {fallback}", role.role, picked)?;
+            }
+        }
+    }
+    for warning in &report.warnings {
+        writeln!(out, "warning: {warning}")?;
+    }
+    Ok(())
+}
+
+fn format_route_candidate(cand: &RouteCandidateReport) -> String {
+    let base = match &cand.effort {
+        Some(effort) => format!("{} {} ({effort})", cand.harness, cand.model),
+        None => format!("{} {}", cand.harness, cand.model),
+    };
+    if cand.eligible {
+        base
+    } else {
+        format!("{base} [exhausted]")
     }
 }
 
