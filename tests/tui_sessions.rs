@@ -192,16 +192,16 @@ fn enter_on_selected_project_lists_sessions_with_start_harness_model_tokens_cost
     assert_eq!(action_for(KeyCode::Up), Some(Action::MoveUp));
     assert_eq!(action_for(KeyCode::Char('k')), Some(Action::MoveUp));
 
-    // Default selection is /work/big (1.7M tokens > /work/solo 100k tokens).
+    // Default selection is /work/big (1.7M tokens > solo 100k tokens).
     assert_eq!(app.handle_key_at(KeyCode::Enter, now()), Outcome::Continue);
     assert_eq!(
         app.projects.drilldown.as_ref().map(|d| d.project.as_str()),
-        Some("/work/big")
+        Some("big")
     );
 
     let out = screen(100, 14, &app, &roots);
     for expected in [
-        "toktop sessions: /work/big",
+        "toktop sessions: big",
         "start",
         "harness",
         "model",
@@ -267,11 +267,11 @@ fn esc_from_sessions_returns_to_projects_with_selection_kept() {
 
     // Move selection to the 2nd project (/work/solo) and drill in.
     assert_eq!(app.handle_key_at(KeyCode::Down, now()), Outcome::Continue);
-    assert_eq!(app.projects.selected_project.as_deref(), Some("/work/solo"));
+    assert_eq!(app.projects.selected_project.as_deref(), Some("solo"));
     assert_eq!(app.handle_key_at(KeyCode::Enter, now()), Outcome::Continue);
     assert_eq!(
         app.projects.drilldown.as_ref().map(|d| d.project.as_str()),
-        Some("/work/solo")
+        Some("solo")
     );
 
     // Move down inside sessions list and open session detail, then Esc back twice.
@@ -281,7 +281,7 @@ fn esc_from_sessions_returns_to_projects_with_selection_kept() {
     );
     assert_eq!(app.handle_key_at(KeyCode::Enter, now()), Outcome::Continue);
     let detail = screen(90, 14, &app, &roots);
-    assert!(detail.contains("toktop session: /work/solo"), "{detail}");
+    assert!(detail.contains("toktop session: solo"), "{detail}");
     assert!(detail.contains("s-solo-2"), "{detail}");
 
     // First Esc returns to sessions list with s-solo-2 still selected.
@@ -300,17 +300,14 @@ fn esc_from_sessions_returns_to_projects_with_selection_kept() {
     assert_eq!(app.handle_key_at(KeyCode::Esc, now()), Outcome::Continue);
     assert_eq!(app.view, View::Projects);
     assert!(app.projects.drilldown.is_none());
-    assert_eq!(app.projects.selected_project.as_deref(), Some("/work/solo"));
+    assert_eq!(app.projects.selected_project.as_deref(), Some("solo"));
 
     let projects_screen = screen(100, 14, &app, &roots);
     assert!(
         projects_screen.contains("toktop projects"),
         "{projects_screen}"
     );
-    assert!(
-        projects_screen.contains("> /work/solo"),
-        "{projects_screen}"
-    );
+    assert!(projects_screen.contains("> solo"), "{projects_screen}");
 
     // Third Esc at top-level projects quits.
     assert_eq!(app.handle_key_at(KeyCode::Esc, now()), Outcome::Quit);
@@ -330,12 +327,12 @@ fn single_session_project_shows_session_directly_and_esc_returns_to_projects() {
 
     // Select /work/solo (which has only 1 session: s-solo-1) and press Enter.
     app.handle_key_at(KeyCode::Down, now());
-    assert_eq!(app.projects.selected_project.as_deref(), Some("/work/solo"));
+    assert_eq!(app.projects.selected_project.as_deref(), Some("solo"));
     assert_eq!(app.handle_key_at(KeyCode::Enter, now()), Outcome::Continue);
 
     let out = screen(90, 14, &app, &roots);
     for expected in [
-        "toktop session: /work/solo",
+        "toktop session: solo",
         "session",
         "s-solo-1",
         "start",
@@ -361,7 +358,7 @@ fn single_session_project_shows_session_directly_and_esc_returns_to_projects() {
     // One Esc goes straight back to projects view with /work/solo still selected.
     assert_eq!(app.handle_key_at(KeyCode::Esc, now()), Outcome::Continue);
     assert!(app.projects.drilldown.is_none());
-    assert_eq!(app.projects.selected_project.as_deref(), Some("/work/solo"));
+    assert_eq!(app.projects.selected_project.as_deref(), Some("solo"));
 }
 
 #[test]
@@ -404,7 +401,7 @@ fn auto_refresh_preserves_drilldown_state_and_updates_sessions() {
 
     // s-big-2 now has 1.2M tokens and renders in the updated sessions list.
     let out = screen(100, 14, &app, &roots);
-    assert!(out.contains("toktop sessions: /work/big"), "{out}");
+    assert!(out.contains("toktop sessions: big"), "{out}");
     assert!(out.contains("1.2M"), "{out}");
 }
 
@@ -456,10 +453,7 @@ fn window_switch_and_help_overlay_preserve_drilldown_state() {
     assert_eq!(app.window, Window::H5);
     assert!(app.projects.drilldown.is_some());
     let empty = screen(90, 14, &app, &roots);
-    assert!(
-        empty.contains("No sessions for /work/old in 5h."),
-        "{empty}"
-    );
+    assert!(empty.contains("No sessions for old in 5h."), "{empty}");
 }
 
 #[test]
