@@ -329,6 +329,7 @@ fn projects_view_renders_sorted_projects_with_harness_split_and_cost() {
         view: View::Projects,
         window: Window::H24,
         collected: Some(collected),
+        ..App::default()
     };
 
     let out = screen(110, 14, &app, &roots);
@@ -381,6 +382,7 @@ fn projects_view_renders_empty_state_for_empty_window_and_loading() {
             view: View::Projects,
             window: Window::H24,
             collected: None,
+            ..App::default()
         },
         &roots,
     );
@@ -404,6 +406,7 @@ fn projects_view_renders_empty_state_for_empty_window_and_loading() {
             view: View::Projects,
             window: Window::H5,
             collected: Some(collected),
+            ..App::default()
         },
         &roots,
     );
@@ -428,6 +431,7 @@ fn projects_view_renders_empty_state_for_empty_window_and_loading() {
                 Status::NotFound,
                 Vec::new(),
             )]),
+            ..App::default()
         },
         &roots,
     );

@@ -13,7 +13,7 @@ use toktop::cli::Cli;
 use toktop::fleet::FleetPaths;
 use toktop::sources::{CollectedSource, Harness, Roots, Status};
 use toktop::tui::refresh::{self, Collector, HarnessRefresh, DEFAULT_REFRESH_SECS};
-use toktop::tui::{self, App};
+use toktop::tui::{self, App, View};
 use toktop::usage::{parse_timestamp_ms, UsageEvent};
 
 fn now() -> i64 {
@@ -165,6 +165,12 @@ fn new_usage_written_to_disk_appears_on_next_refresh_without_keypress() {
     assert!(
         after.contains("350"),
         "updated usage missing after refresh:\n{after}"
+    );
+    app.view = View::Projects;
+    let projects_after = screen(90, 16, &app, &roots);
+    assert!(
+        projects_after.contains("/workspace/demo") && projects_after.contains("370"),
+        "projects view did not reflect refreshed usage:\n{projects_after}"
     );
     assert!(app.stale.is_empty());
 }
