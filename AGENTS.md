@@ -25,14 +25,15 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/main.rs` — thin binary: parse args, call `cli::run`.
 - `src/lib.rs` — library root; shared by the binary and `tests/`.
 - `src/cli.rs` — clap commands and text/JSON report output.
-- `src/tui/` — ratatui dashboard, one file per view (`overview.rs`, `projects.rs`, `sessions.rs`, `headroom.rs`)
+- `src/tui/` — ratatui dashboard, one file per view (`overview.rs`, `projects.rs`, `sessions.rs`, `headroom.rs`, `route.rs`)
   plus `help.rs` (overlay built from `KEYMAP`) and `refresh.rs` (background per-harness refresh collector and stale-marker merge); `mod.rs`
-  holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `j`/`k`/`Up`/`Down` select, `Enter` drill into sessions/details, `h` headroom, `?` help overlay (Esc/`?` closes), `q`/Esc
+  holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `j`/`k`/`Up`/`Down` select, `Enter` drill into sessions/details, `h` headroom, `r` route preview, `?` help overlay (Esc/`?` closes), `q`/Esc
   back or quit), the minimum-size check and the loop, which collects on a background thread (start, window
   key, every `--interval` seconds, default 2 s).
-- `src/fleet/` — read-only fleet-route readers: `models.rs` (fleet-models.json, pools, globs),
+- `src/fleet/` — read-only fleet-route readers: `models.rs` (fleet-models.json, pools, globs, roles),
   `state.rs` (fleet-route.json marks), `limits.rs` (`Meter`: output tokens vs the harness's
-  per-window `limits`, warning at `threshold`, default 0.8); `Headroom::load` gives each allowed
+  per-window `limits`, warning at `threshold`, default 0.8), `route.rs` (`RoutePreview`: per-role
+  picked model and fallback chain mirroring `fleet-route pick`); `Headroom::load` gives each allowed
   model's exhausted/ok state and its harness's limits. Paths from `FleetPaths`
   (`$TOKTOP_FLEET_MODELS`, `$XDG_STATE_HOME`).
 - `src/sources/` — one module per harness (`claude.rs`, `agy.rs`, `opencode.rs`) that turns local
@@ -44,7 +45,6 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/pricing/` — built-in price table (`builtin.rs`, one source per entry), user overrides
   from `pricing.toml` (`overrides.rs`, `$XDG_CONFIG_HOME` aware), glob lookup (`Prices`) and cost estimate.
 - `src/cache.rs` — cache hit ratio, USD saved by cache reads, and which cache fields each harness reports.
-- Planned: route preview in `src/fleet/`.
 - `tests/` — integration tests; fixtures in `tests/fixtures/<harness>/`.
 - `docs/adr/` — decisions; `docs/product/toktop/` — brief and backlog.
 

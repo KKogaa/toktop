@@ -221,7 +221,7 @@ fn keymap_binds_each_key_once() {
     }
     assert_eq!(
         tui::key_hint(),
-        "1-5 window  [ ] cycle  p projects  h headroom  ? help  q quit"
+        "1-5 window  [ ] cycle  p projects  h headroom  r route  ? help  q quit"
     );
 }
 
