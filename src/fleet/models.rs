@@ -29,6 +29,9 @@ pub struct HarnessConfig {
     /// Limits keyed by window (`5h`, `7d`); keys that match no toktop window are ignored.
     #[serde(default)]
     pub limits: BTreeMap<String, Option<WindowLimit>>,
+    /// Per-model calibrated output tokens keyed by model (or glob) then window (`5h`, `7d`).
+    #[serde(default)]
+    pub calibration: BTreeMap<String, BTreeMap<String, Option<WindowLimit>>>,
     /// Fraction of a limit at which usage is a warning.
     #[serde(default)]
     pub threshold: Option<f64>,
@@ -45,6 +48,23 @@ impl HarnessConfig {
     /// The output-token cap for `window`, or `None` when it is absent, `null` or zero.
     pub fn limit(&self, window: Window) -> Option<u64> {
         self.limits
+            .get(window.name())?
+            .as_ref()?
+            .output_tokens
+            .filter(|&n| n > 0)
+    }
+
+    /// Calibrated output tokens for `model` in `window`, or `None` when absent, `null` or zero.
+    /// Exact model key wins; otherwise the most specific matching glob (most literal chars).
+    pub fn calibration(&self, model: &str, window: Window) -> Option<u64> {
+        let windows = self.calibration.get(model).or_else(|| {
+            self.calibration
+                .iter()
+                .filter(|(pattern, _)| glob_match(pattern, model))
+                .max_by_key(|(pattern, _)| pattern.chars().filter(|&c| c != '*').count())
+                .map(|(_, windows)| windows)
+        })?;
+        windows
             .get(window.name())?
             .as_ref()?
             .output_tokens
