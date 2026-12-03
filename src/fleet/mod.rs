@@ -1,16 +1,21 @@
-//! fleet-route integration: which models the router considers exhausted (ADR 0003).
+//! fleet-route integration: which models the router considers exhausted and how close each
+//! harness is to its limits (ADR 0003).
 //! Read-only: changes go through `fleet-route mark`, never through toktop.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+pub mod limits;
 pub mod models;
 pub mod state;
 
-pub use models::FleetModels;
+pub use limits::{Meter, OutputUsage};
+pub use models::{FleetModels, HarnessConfig, WindowLimit, DEFAULT_THRESHOLD};
 pub use state::{Mark, RouteState, Until};
 
 use crate::sources::Roots;
+use crate::usage::Window;
 
 /// Where fleet-route's two files live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +73,8 @@ pub struct ModelHeadroom {
 #[derive(Debug, Clone, Default)]
 pub struct Headroom {
     pub models: Vec<ModelHeadroom>,
+    /// Per-harness limits and threshold from fleet-models.json.
+    pub harnesses: BTreeMap<String, HarnessConfig>,
     /// One-line problems reading either file.
     pub notices: Vec<String>,
 }
@@ -84,8 +91,19 @@ impl Headroom {
         notices.extend(load.notice);
         Self {
             models: headroom(&models, &load.state, now_ms),
+            harnesses: models.harnesses,
             notices,
         }
+    }
+
+    /// `used` output tokens on `harness` against its limit for `window`.
+    pub fn meter(&self, harness: &str, used: u64, window: Window) -> Meter {
+        let config = self.harnesses.get(harness);
+        Meter::new(
+            used,
+            config.and_then(|c| c.limit(window)),
+            config.map_or(DEFAULT_THRESHOLD, HarnessConfig::threshold),
+        )
     }
 }
 
