@@ -19,7 +19,7 @@ cargo run -- summary --json     # JSON for scripts
 cargo run -- projects --window 7d --json   # tokens and est. cost per project (window defaults to all)
 cargo run -- sessions --project <name> --json   # that project's sessions; unknown name: error, exit 1
 cargo run -- route --json       # chosen model and fallback chain per role as JSON
-cargo run -- quota              # Claude Code 5h and weekly quota left, reset times
+cargo run -- quota              # Claude Code and agy (per model group) 5h and weekly quota left, reset times
 cargo run -- quota --json       # same as JSON; add --offline to never start `claude`
 cargo install --path . --locked # install the binary
 ```
@@ -87,6 +87,10 @@ than 5 minutes (`--quota-interval <secs>`), first runs `claude -p "/usage"` (10 
 closed) to refresh it; `toktop quota` waits for that, up to 10 s. The dashboard does the same on a background thread. The last good
 snapshot is kept in `$XDG_CACHE_HOME/toktop/quota.json`, shared by every toktop instance, and
 is marked stale, with the error, when a fetch fails or it is older than 3 intervals.
+agy has no local copy: `agy -p "/quota" --output-format json` is run the same way and each model
+group (Gemini, Claude and GPT) is listed with both windows; a disabled bucket reads `disabled`, one
+without a reset time reads `no reset time`, and with `--offline` agy shows as unknown until a
+fetch has been cached.
 `--offline` never starts any process. See [ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
 
 ## Status

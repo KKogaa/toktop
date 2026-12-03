@@ -119,7 +119,11 @@ pub fn write_table(
             snap.group
         )?;
         for w in &snap.windows {
-            let state = if w.disabled { "  disabled" } else { "" };
+            let state = match (w.disabled, w.used_pct, w.resets_at_ms) {
+                (true, _, _) => "  disabled",
+                (false, Some(_), None) => "  no reset time",
+                _ => "",
+            };
             let resets = w.resets_at_ms.map_or_else(String::new, |t| {
                 let when = if t > now_ms {
                     format!("in {}", span(t - now_ms))

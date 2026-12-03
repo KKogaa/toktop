@@ -1,0 +1,35 @@
+{
+  "conversation_id": "",
+  "status": "SUCCESS",
+  "response": "synthetic",
+  "num_turns": 0,
+  "command": {
+    "name": "usage",
+    "data": {
+      "description": "Synthetic /quota output.",
+      "groups": [
+        {
+          "name": "Gemini Models",
+          "buckets": [
+            {"id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.25, "reset_time": "2026-12-08T07:00:00Z"},
+            {"id": "gemini-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 0.8, "reset_time": "2026-12-03T06:00:00Z"}
+          ]
+        },
+        {
+          "name": "Claude and GPT models",
+          "buckets": [
+            {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0, "reset_time": "2026-12-07T21:00:00Z"},
+            {"id": "3p-5h", "window": "5h", "disabled": true, "remaining_fraction": 1}
+          ]
+        },
+        {
+          "name": "Idle group",
+          "buckets": [
+            {"id": "idle-weekly", "window": "weekly", "remaining_fraction": 1, "reset_time": null},
+            {"id": "idle-5h", "window": "5h", "remaining_fraction": 0.4, "reset_time": null, "unknown_key": 1}
+          ]
+        }
+      ]
+    }
+  }
+}

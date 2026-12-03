@@ -56,7 +56,12 @@ fn offline_json_has_one_entry_per_window_and_never_spawns() {
     assert!(!home.path().join("claude-ran").exists());
     let report = json(&out);
     assert_eq!(report["schema_version"], 1);
-    let rows = report["quotas"].as_array().unwrap();
+    let rows: Vec<&Value> = report["quotas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["harness"] == "claude-code")
+        .collect();
     assert_eq!(rows.len(), 2);
     let five = &rows[0];
     assert_eq!(five["harness"], "claude-code");

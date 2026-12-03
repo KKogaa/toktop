@@ -43,7 +43,7 @@ clippy, test and release build on every PR and on pushes to `main`.
   (`usage_by_session_*`, reusable by the TUI) aggregation, `Window` (5h/24h/7d/30d/all),
   window filtering and a small RFC3339 timestamp parser (no date crate, keeps MSRV 1.81).
 - `src/quota/` — quota left (ADR 0004). `QuotaSnapshot` is the shared contract; a provider implements
-  `QuotaProvider` (`claude.rs`; agy and OpenCode add theirs). `QuotaEngine` fetches what is due,
+  `QuotaProvider` (`claude.rs`, `agy.rs`; OpenCode adds its own). `QuotaEngine` fetches what is due,
   keeps the last good snapshot and last attempt in `quota.json` (`store.rs`) and marks stale;
   `Refresher` runs it on a background thread; `runner.rs` is the injectable `CommandRunner`
   (null stdin, timeout then kill). Tests use a fake runner or a fake `claude` on PATH, never the real one.
