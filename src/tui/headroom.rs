@@ -5,7 +5,9 @@ use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table};
 
 use super::overview::format_tokens;
-use crate::fleet::{Availability, Headroom, Meter, OutputUsage, Until};
+use crate::fleet::{
+    Availability, Calibration, Headroom, Meter, OutputUsage, Until, DRIFT_THRESHOLD_PCT,
+};
 use crate::sources::CollectedSource;
 use crate::usage::{parse_timestamp_ms, Window};
 
@@ -68,6 +70,17 @@ fn table(
         None => Cell::from(Span::from("collecting...").dark_gray()),
         Some(used) => meter_cell(headroom.meter(harness, used, window)),
     };
+    let cal_cell = |harness: &str, model: &str, used: Option<u64>| {
+        let calibrated = headroom
+            .harnesses
+            .get(harness)
+            .and_then(|c| c.calibration(model, window));
+        match (calibrated, used) {
+            (None, _) => Cell::from(Span::from("n/a").dark_gray()),
+            (Some(_), None) => Cell::from(Span::from("collecting...").dark_gray()),
+            (Some(cal), Some(used)) => calibration_cell(Calibration::new(used, Some(cal))),
+        }
+    };
     let mut rows = Vec::new();
     for (i, m) in headroom.models.iter().enumerate() {
         let first = i == 0 || headroom.models[i - 1].harness != m.harness;
@@ -75,6 +88,7 @@ fn table(
             .models
             .get(i + 1)
             .map_or(true, |next| next.harness != m.harness);
+        let measured = usage.map(|u| u.model(&m.harness, &m.model));
         let (state, marked, until, reason) = state_cells(&m.availability, now_ms);
         rows.push(Row::new(vec![
             Cell::from(if first {
@@ -83,8 +97,9 @@ fn table(
                 String::new()
             }),
             Cell::from(m.model.clone()),
-            usage_cell(&m.harness, usage.map(|u| u.model(&m.harness, &m.model))),
+            usage_cell(&m.harness, measured),
             Cell::from(state),
+            cal_cell(&m.harness, &m.model, measured),
             Cell::from(marked),
             Cell::from(until),
             Cell::from(reason),
@@ -107,6 +122,7 @@ fn table(
             Constraint::Length(22),
             Constraint::Length(30),
             Constraint::Length(22),
+            Constraint::Length(28),
             // The mark details give way first so the usage bar stays whole on narrow screens.
             Constraint::Fill(3),
             Constraint::Fill(2),
@@ -119,6 +135,7 @@ fn table(
             "model".to_owned(),
             format!("output {window} / limit"),
             "state".to_owned(),
+            "calibration".to_owned(),
             "marked".to_owned(),
             "until".to_owned(),
             "reason".to_owned(),
@@ -154,6 +171,50 @@ fn meter_cell(meter: Meter) -> Cell<'static> {
             };
             Cell::from(span)
         }
+    }
+}
+
+fn calibration_cell(cal: Calibration) -> Cell<'static> {
+    match cal {
+        Calibration::Uncalibrated { .. } => Cell::from(Span::from("n/a").dark_gray()),
+        Calibration::Calibrated {
+            measured,
+            calibrated,
+            diff_pct,
+            drift,
+        } => {
+            let pct = format_diff_pct(diff_pct, drift);
+            let text = if drift {
+                format!(
+                    "{}/{} {pct} DRIFT",
+                    format_tokens(measured),
+                    format_tokens(calibrated),
+                )
+            } else {
+                format!(
+                    "{}/{} {pct}",
+                    format_tokens(measured),
+                    format_tokens(calibrated),
+                )
+            };
+            let span = if drift {
+                Span::from(text).yellow().bold()
+            } else {
+                Span::from(text).green()
+            };
+            Cell::from(span)
+        }
+    }
+}
+
+fn format_diff_pct(diff_pct: f64, drift: bool) -> String {
+    let rounded = diff_pct.round() as i64;
+    if drift && rounded.unsigned_abs() == DRIFT_THRESHOLD_PCT {
+        format!("{diff_pct:+.1}%")
+    } else if rounded == 0 {
+        "0%".to_owned()
+    } else {
+        format!("{rounded:+}%")
     }
 }
 

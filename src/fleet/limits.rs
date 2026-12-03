@@ -6,6 +6,42 @@ use super::models::glob_match;
 use crate::sources::CollectedSource;
 use crate::usage::{event_in_window, Window};
 
+/// Percent difference above which measured vs calibrated usage is flagged as drift.
+pub const DRIFT_THRESHOLD_PCT: u64 = 20;
+
+/// Comparison of toktop's measured output tokens against fleet-route's calibration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Calibration {
+    Uncalibrated {
+        measured: u64,
+    },
+    Calibrated {
+        measured: u64,
+        calibrated: u64,
+        diff_pct: f64,
+        drift: bool,
+    },
+}
+
+impl Calibration {
+    pub fn new(measured: u64, calibrated: Option<u64>) -> Self {
+        match calibrated.filter(|&c| c > 0) {
+            None => Calibration::Uncalibrated { measured },
+            Some(calibrated) => {
+                let diff_pct = (measured as f64 - calibrated as f64) / calibrated as f64 * 100.0;
+                let drift = u128::from(measured.abs_diff(calibrated)) * 100
+                    > u128::from(calibrated) * u128::from(DRIFT_THRESHOLD_PCT);
+                Calibration::Calibrated {
+                    measured,
+                    calibrated,
+                    diff_pct,
+                    drift,
+                }
+            }
+        }
+    }
+}
+
 /// Usage in one window, measured against a limit when one is defined.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Meter {

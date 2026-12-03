@@ -10,7 +10,7 @@ pub mod limits;
 pub mod models;
 pub mod state;
 
-pub use limits::{Meter, OutputUsage};
+pub use limits::{Calibration, Meter, OutputUsage, DRIFT_THRESHOLD_PCT};
 pub use models::{FleetModels, HarnessConfig, WindowLimit, DEFAULT_THRESHOLD};
 pub use state::{Mark, RouteState, Until};
 
@@ -104,6 +104,21 @@ impl Headroom {
             config.and_then(|c| c.limit(window)),
             config.map_or(DEFAULT_THRESHOLD, HarnessConfig::threshold),
         )
+    }
+
+    /// `measured` output tokens on `harness`/`model` against its calibration for `window`.
+    pub fn calibration(
+        &self,
+        harness: &str,
+        model: &str,
+        measured: u64,
+        window: Window,
+    ) -> Calibration {
+        let calibrated = self
+            .harnesses
+            .get(harness)
+            .and_then(|c| c.calibration(model, window));
+        Calibration::new(measured, calibrated)
     }
 }
 
