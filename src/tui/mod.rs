@@ -14,6 +14,7 @@ use crate::sources::{CollectedSource, Harness, Roots};
 use crate::usage::{now_ms, Window};
 
 pub mod headroom;
+pub mod help;
 pub mod overview;
 pub mod projects;
 pub mod refresh;
@@ -43,6 +44,7 @@ pub enum Action {
     Quit,
     ToggleHeadroom,
     ToggleProjects,
+    ToggleHelp,
     SelectWindow(Window),
     PreviousWindow,
     NextWindow,
@@ -95,9 +97,15 @@ pub const KEYMAP: &[KeyGroup] = &[
         bindings: &[(KeyCode::Char('h'), Action::ToggleHeadroom)],
     },
     KeyGroup {
+        label: "?",
+        short: "help",
+        help: "show or hide this key list (Esc closes it too)",
+        bindings: &[(KeyCode::Char('?'), Action::ToggleHelp)],
+    },
+    KeyGroup {
         label: "q",
         short: "quit",
-        help: "quit (also Esc)",
+        help: "quit (Esc too, except when the help overlay is open)",
         bindings: &[
             (KeyCode::Char('q'), Action::Quit),
             (KeyCode::Esc, Action::Quit),
@@ -131,6 +139,8 @@ pub struct App {
     pub collected: Option<Vec<CollectedSource>>,
     /// Harnesses whose latest refresh failed; their last good snapshot is kept.
     pub stale: HashSet<Harness>,
+    /// Help overlay shown on top of the view; the view's own state is untouched.
+    pub help_open: bool,
 }
 
 impl Default for App {
@@ -140,6 +150,7 @@ impl Default for App {
             window: Window::H24,
             collected: None,
             stale: HashSet::new(),
+            help_open: false,
         }
     }
 }
@@ -154,6 +165,23 @@ pub enum Outcome {
 }
 
 impl App {
+    /// Route a key press. While the help overlay is open, `?` and Esc close it and only
+    /// quit (`q`) is otherwise honoured, so the view underneath cannot change.
+    pub fn handle_key(&mut self, code: KeyCode) -> Outcome {
+        let action = action_for(code);
+        if self.help_open {
+            return match (code, action) {
+                (KeyCode::Esc, _) | (_, Some(Action::ToggleHelp)) => {
+                    self.help_open = false;
+                    Outcome::Continue
+                }
+                (_, Some(Action::Quit)) => Outcome::Quit,
+                _ => Outcome::Continue,
+            };
+        }
+        action.map_or(Outcome::Continue, |a| self.apply(a))
+    }
+
     pub fn apply(&mut self, action: Action) -> Outcome {
         let window = match action {
             Action::Quit => return Outcome::Quit,
@@ -169,6 +197,10 @@ impl App {
                     View::Projects => View::Overview,
                     View::Overview | View::Headroom => View::Projects,
                 };
+                return Outcome::Continue;
+            }
+            Action::ToggleHelp => {
+                self.help_open = !self.help_open;
                 return Outcome::Continue;
             }
             Action::SelectWindow(window) => window,
@@ -215,6 +247,20 @@ pub fn draw(frame: &mut Frame, app: &App, roots: &Roots, fleet_paths: &FleetPath
         render_resize_hint(frame, area);
         return;
     }
+    draw_view(frame, area, app, roots, fleet_paths, now);
+    if app.help_open {
+        help::render(frame, area);
+    }
+}
+
+fn draw_view(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    roots: &Roots,
+    fleet_paths: &FleetPaths,
+    now: i64,
+) {
     match app.view {
         View::Overview => overview::render(
             frame,
@@ -299,10 +345,7 @@ fn event_loop(
         }
         match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
-                let Some(action) = action_for(key.code) else {
-                    continue;
-                };
-                match app.apply(action) {
+                match app.handle_key(key.code) {
                     Outcome::Quit => return Ok(()),
                     Outcome::Refresh => collector.start(),
                     Outcome::Continue => {}

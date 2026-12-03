@@ -26,8 +26,8 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/lib.rs` — library root; shared by the binary and `tests/`.
 - `src/cli.rs` — clap commands and text/JSON report output.
 - `src/tui/` — ratatui dashboard, one file per view (`overview.rs`, `projects.rs`, `headroom.rs`)
-  plus `refresh.rs` (background per-harness refresh collector and stale-marker merge); `mod.rs`
-  holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `h` headroom, `q`/Esc
+  plus `help.rs` (overlay built from `KEYMAP`) and `refresh.rs` (background per-harness refresh collector and stale-marker merge); `mod.rs`
+  holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `h` headroom, `?` help overlay (Esc/`?` closes), `q`/Esc
   quit), the minimum-size check and the loop, which collects on a background thread (start, window
   key, every `--interval` seconds, default 2 s).
 - `src/fleet/` — read-only fleet-route readers: `models.rs` (fleet-models.json, pools, globs),
