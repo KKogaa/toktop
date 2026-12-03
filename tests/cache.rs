@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use toktop::cli::{summary_at, write_table};
+use toktop::pricing::Prices;
 use toktop::sources::Roots;
 use toktop::usage::Window;
 
@@ -64,7 +65,7 @@ fn report_text() -> String {
         NOW_MS,
     );
     let mut out = Vec::new();
-    write_table(&mut out, &report).unwrap();
+    write_table(&mut out, &report, &Prices::builtin()).unwrap();
     String::from_utf8(out).unwrap()
 }
 

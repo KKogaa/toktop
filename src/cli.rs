@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use crate::cache::{hit_ratio, model_saved_usd, saved_usd, CacheFields};
-use crate::pricing::{builtin_price, CostEstimate};
+use crate::pricing::{config_path, CostEstimate, Prices};
 use crate::sources::{self, Harness, ModelUsage, Roots, SourceStatus, Status};
 use crate::usage::{event_in_window, now_ms, UsageEvent, UsageTotals, Window};
 use crate::JSON_SCHEMA_VERSION;
@@ -96,13 +96,17 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
         None => crate::tui::run(&roots),
         Some(Command::Summary { json, window }) => {
+            let (prices, notice) = Prices::load_or_builtin(&config_path(&roots));
+            if let Some(notice) = notice {
+                eprintln!("warning: {notice}");
+            }
             let report = summary_at(&roots, window, now_ms());
             let mut out = std::io::stdout().lock();
             if json {
                 serde_json::to_writer_pretty(&mut out, &report)?;
                 writeln!(out)?;
             } else {
-                write_table(&mut out, &report)?;
+                write_table(&mut out, &report, &prices)?;
             }
             Ok(())
         }
@@ -131,9 +135,9 @@ struct Row {
 }
 
 impl Row {
-    fn model(u: &ModelUsage, fields: CacheFields) -> Self {
+    fn model(u: &ModelUsage, fields: CacheFields, prices: &Prices) -> Self {
         let totals = model_totals(u);
-        let price = builtin_price(&u.model);
+        let price = prices.price(&u.model);
         Row {
             totals,
             fields,
@@ -143,13 +147,18 @@ impl Row {
         }
     }
 
-    fn total(totals: UsageTotals, usage: &[ModelUsage], fields: CacheFields) -> Self {
+    fn total(
+        totals: UsageTotals,
+        usage: &[ModelUsage],
+        fields: CacheFields,
+        prices: &Prices,
+    ) -> Self {
         let mut estimate = CostEstimate::default();
         let mut saved = 0.0;
         for u in usage {
             let model = model_totals(u);
-            estimate.add(&u.model, &model);
-            saved += model_saved_usd(&u.model, &model).unwrap_or(0.0);
+            estimate.add(prices, &u.model, &model);
+            saved += model_saved_usd(prices, &u.model, &model).unwrap_or(0.0);
         }
         Row {
             totals,
@@ -203,7 +212,7 @@ fn write_row(out: &mut impl Write, label: &str, row: &Row) -> std::io::Result<()
     writeln!(out)
 }
 
-pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()> {
+pub fn write_table(out: &mut impl Write, report: &Summary, prices: &Prices) -> std::io::Result<()> {
     let mut unpriced = BTreeSet::new();
     let mut cache_na = false;
 
@@ -217,12 +226,12 @@ pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()
         write_row(
             out,
             w.window.name(),
-            &Row::total(w.totals, &w.usage, all_harnesses),
+            &Row::total(w.totals, &w.usage, all_harnesses, prices),
         )?;
         unpriced.extend(
             w.usage
                 .iter()
-                .filter(|u| builtin_price(&u.model).is_none())
+                .filter(|u| prices.price(&u.model).is_none())
                 .map(|u| u.model.clone()),
         );
     }
@@ -238,13 +247,17 @@ pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()
         }
         let fields = CacheFields::of(h.harness);
         for u in &h.usage {
-            if builtin_price(&u.model).is_none() {
+            if prices.price(&u.model).is_none() {
                 unpriced.insert(u.model.clone());
             }
-            write_row(out, &u.model, &Row::model(u, fields))?;
+            write_row(out, &u.model, &Row::model(u, fields, prices))?;
         }
         if !h.usage.is_empty() {
-            write_row(out, "total", &Row::total(h.totals, &h.usage, fields))?;
+            write_row(
+                out,
+                "total",
+                &Row::total(h.totals, &h.usage, fields, prices),
+            )?;
             cache_na |= !(fields.read && fields.write);
         }
         if h.warnings > 0 {
@@ -259,7 +272,7 @@ pub fn write_table(out: &mut impl Write, report: &Summary) -> std::io::Result<()
         let models: Vec<&str> = unpriced.iter().map(String::as_str).collect();
         writeln!(
             out,
-            "note: est. cost and saved are estimates from built-in list prices; n/a = no known price; * = total excludes: {}",
+            "note: est. cost and saved are estimates from list prices (built-in, overridden by pricing.toml); n/a = no known price; * = total excludes: {}",
             models.join(", ")
         )?;
     }
@@ -305,7 +318,7 @@ mod tests {
             read: false,
             write: false,
         };
-        let cells = Row::model(&opus(), none).cells();
+        let cells = Row::model(&opus(), none, &Prices::builtin()).cells();
         assert_eq!(cells[2..], ["n/a", "n/a", "n/a", "$4.60", "n/a"]);
     }
 
@@ -315,7 +328,7 @@ mod tests {
             read: true,
             write: true,
         };
-        let cells = Row::model(&opus(), all).cells();
+        let cells = Row::model(&opus(), all, &Prices::builtin()).cells();
         assert_eq!(cells[2..], ["3000000", "0", "75.0%", "$4.60", "$11.40"]);
     }
 }
