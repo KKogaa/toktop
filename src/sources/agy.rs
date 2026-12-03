@@ -5,12 +5,14 @@
 //! Malformed lines and `PLANNER_RESPONSE` entries missing required fields are
 //! counted as warnings and the rest of the file is still read.
 
+use std::collections::HashSet;
 use std::fs;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::cache::{AgyFileCache, CacheStats, CachedEvent, FileStamp, UsageCache};
 use crate::sources::Harness;
 use crate::usage::UsageEvent;
 
@@ -64,6 +66,163 @@ pub fn collect_all(brain_roots: &[PathBuf]) -> AgyUsage {
         collect_into(root, &mut usage);
     }
     usage
+}
+
+/// Collect Antigravity usage using `cache` to skip unchanged transcripts and
+/// incrementally parse appended lines.
+pub(crate) fn collect_all_cached(
+    brain_roots: &[PathBuf],
+    cache: &mut UsageCache,
+    stats: &mut CacheStats,
+) -> AgyUsage {
+    let mut usage = AgyUsage::default();
+    let mut discovered = Vec::new();
+    for root in brain_roots {
+        discovered.extend(transcript_files(root, &mut usage.warnings));
+    }
+
+    let mut active_keys: HashSet<String> = HashSet::with_capacity(discovered.len());
+    for (session, file) in &discovered {
+        let key = file.to_string_lossy().into_owned();
+        active_keys.insert(key.clone());
+
+        let Ok(meta) = fs::metadata(file) else {
+            usage.warnings += 1;
+            continue;
+        };
+        let stamp = FileStamp::from_metadata(&meta);
+
+        let unchanged = cache
+            .agy_files
+            .get(&key)
+            .is_some_and(|cached| cached.stamp == stamp);
+        if unchanged {
+            stats.files_reused += 1;
+            continue;
+        }
+
+        let can_append = cache.agy_files.get(&key).is_some_and(|cached| {
+            cached.stamp.ino == stamp.ino
+                && stamp.size > cached.stamp.size
+                && cached.offset == cached.stamp.size
+        });
+
+        if can_append {
+            let entry = cache.agy_files.get_mut(&key).unwrap();
+            let Some(read) = read_file_from(file, session, entry.offset) else {
+                usage.warnings += 1;
+                continue;
+            };
+            entry.events.extend(read.events);
+            entry.warnings += read.warnings;
+            entry.offset = read.complete_offset;
+            entry.stamp = FileStamp {
+                size: read.end_offset,
+                ..stamp
+            };
+            stats.files_incremental += 1;
+            stats.bytes_parsed += read.bytes_read;
+            cache.mark_dirty();
+        } else {
+            let Some(read) = read_file_from(file, session, 0) else {
+                usage.warnings += 1;
+                continue;
+            };
+            cache.agy_files.insert(
+                key,
+                AgyFileCache {
+                    stamp: FileStamp {
+                        size: read.end_offset,
+                        ..stamp
+                    },
+                    offset: read.complete_offset,
+                    events: read.events,
+                    warnings: read.warnings,
+                },
+            );
+            stats.files_reparsed += 1;
+            stats.bytes_parsed += read.bytes_read;
+            cache.mark_dirty();
+        }
+    }
+
+    let before = cache.agy_files.len();
+    cache.agy_files.retain(|k, _| active_keys.contains(k));
+    if cache.agy_files.len() != before {
+        cache.mark_dirty();
+    }
+
+    for (_, file) in &discovered {
+        let key = file.to_string_lossy();
+        if let Some(cached) = cache.agy_files.get(key.as_ref()) {
+            usage.warnings += cached.warnings;
+            usage
+                .events
+                .extend(cached.events.iter().map(|e| e.to_event(Harness::Agy)));
+        }
+    }
+
+    usage
+}
+
+struct FileRead {
+    events: Vec<CachedEvent>,
+    warnings: u64,
+    bytes_read: u64,
+    end_offset: u64,
+    complete_offset: u64,
+}
+
+fn read_file_from(path: &Path, session: &str, start_offset: u64) -> Option<FileRead> {
+    let mut file = fs::File::open(path).ok()?;
+    if start_offset > 0 {
+        file.seek(SeekFrom::Start(start_offset)).ok()?;
+    }
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    let mut events = Vec::new();
+    let mut warnings = 0;
+    let mut bytes_read: u64 = 0;
+    let mut complete_offset = start_offset;
+    loop {
+        line.clear();
+        let n = match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(n) => n as u64,
+            Err(_) => {
+                warnings += 1;
+                break;
+            }
+        };
+        bytes_read += n;
+        let has_newline = line.ends_with(b"\n");
+        if line.iter().all(u8::is_ascii_whitespace) {
+            complete_offset += n;
+            continue;
+        }
+        match parse_line(&line, session) {
+            Ok(Some(event)) => {
+                complete_offset += n;
+                events.push(CachedEvent::from_event(&event));
+            }
+            Ok(None) => {
+                complete_offset += n;
+            }
+            Err(()) => {
+                warnings += 1;
+                if has_newline {
+                    complete_offset += n;
+                }
+            }
+        }
+    }
+    Some(FileRead {
+        events,
+        warnings,
+        bytes_read,
+        end_offset: start_offset + bytes_read,
+        complete_offset,
+    })
 }
 
 fn collect_into(brain_root: &Path, usage: &mut AgyUsage) {

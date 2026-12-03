@@ -6,6 +6,7 @@
 //! When `opencode.db` exists it takes precedence over legacy JSON files to avoid
 //! double-counting. Reasoning tokens are folded into `UsageEvent.output`.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -13,6 +14,9 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 
+use crate::cache::{
+    CacheStats, CachedEvent, FileStamp, LegacyFileCache, OpencodeDbCache, SqliteMarker, UsageCache,
+};
 use crate::sources::Harness;
 use crate::usage::UsageEvent;
 
@@ -105,30 +109,182 @@ pub fn collect_all(paths: &[PathBuf]) -> OpencodeUsage {
     OpencodeUsage::default()
 }
 
+/// Collect OpenCode usage using `cache` to skip querying SQLite or re-parsing legacy
+/// JSON files when their change markers have not moved.
+pub(crate) fn collect_all_cached(
+    paths: &[PathBuf],
+    cache: &mut UsageCache,
+    stats: &mut CacheStats,
+) -> OpencodeUsage {
+    if let Some(db_path) = paths
+        .iter()
+        .find(|p| p.file_name().is_some_and(|name| name == DB_FILENAME))
+    {
+        if !cache.opencode_legacy_files.is_empty() {
+            cache.opencode_legacy_files.clear();
+            cache.mark_dirty();
+        }
+        return collect_db_cached(db_path, cache, stats);
+    }
+    if !cache.opencode_dbs.is_empty() {
+        cache.opencode_dbs.clear();
+        cache.mark_dirty();
+    }
+    if let Some(legacy_dir) = paths.first() {
+        return collect_legacy_cached(legacy_dir, cache, stats);
+    }
+    if !cache.opencode_legacy_files.is_empty() {
+        cache.opencode_legacy_files.clear();
+        cache.mark_dirty();
+    }
+    OpencodeUsage::default()
+}
+
+fn collect_db_cached(
+    db_path: &Path,
+    cache: &mut UsageCache,
+    stats: &mut CacheStats,
+) -> OpencodeUsage {
+    let key = db_path.to_string_lossy().into_owned();
+    let marker = SqliteMarker::read(db_path).ok();
+
+    if let Some(marker) = marker {
+        if let Some(cached) = cache.opencode_dbs.get(&key) {
+            if cached.marker == marker {
+                stats.db_reused = true;
+                return OpencodeUsage {
+                    events: cached
+                        .events
+                        .iter()
+                        .map(|e| e.to_event(Harness::Opencode))
+                        .collect(),
+                    warnings: cached.warnings,
+                    unsupported_schema: cached.unsupported_schema.clone(),
+                };
+            }
+        }
+    }
+
+    let (usage, cacheable) = collect_db_inner(db_path);
+    if cacheable {
+        if let Some(marker) = marker {
+            let events = usage.events.iter().map(CachedEvent::from_event).collect();
+            cache.opencode_dbs.retain(|k, _| k == &key);
+            cache.opencode_dbs.insert(
+                key,
+                OpencodeDbCache {
+                    marker,
+                    events,
+                    warnings: usage.warnings,
+                    unsupported_schema: usage.unsupported_schema.clone(),
+                },
+            );
+            cache.mark_dirty();
+        }
+    }
+    usage
+}
+
+fn collect_legacy_cached(
+    message_root: &Path,
+    cache: &mut UsageCache,
+    stats: &mut CacheStats,
+) -> OpencodeUsage {
+    let mut usage = OpencodeUsage::default();
+    let files = json_files(message_root, &mut usage.warnings);
+    let mut active_keys: HashSet<String> = HashSet::with_capacity(files.len());
+
+    for file in &files {
+        let key = file.to_string_lossy().into_owned();
+        active_keys.insert(key.clone());
+
+        let Ok(meta) = fs::metadata(file) else {
+            usage.warnings += 1;
+            continue;
+        };
+        let stamp = FileStamp::from_metadata(&meta);
+
+        if let Some(cached) = cache.opencode_legacy_files.get(&key) {
+            if cached.stamp == stamp {
+                stats.files_reused += 1;
+                usage.warnings += cached.warnings;
+                if let Some(event) = &cached.event {
+                    usage.events.push(event.to_event(Harness::Opencode));
+                }
+                continue;
+            }
+        }
+
+        let Ok(bytes) = fs::read(file) else {
+            usage.warnings += 1;
+            continue;
+        };
+        stats.files_reparsed += 1;
+        stats.bytes_parsed += bytes.len() as u64;
+        let fallback_session = fallback_session_for_file(file, message_root);
+        let (cached_event, file_warnings) = match parse_message(&bytes, fallback_session.as_deref())
+        {
+            Ok(Some(event)) => {
+                let cached = CachedEvent::from_event(&event);
+                usage.events.push(event);
+                (Some(cached), 0)
+            }
+            Ok(None) => (None, 0),
+            Err(()) => {
+                usage.warnings += 1;
+                (None, 1)
+            }
+        };
+        cache.opencode_legacy_files.insert(
+            key,
+            LegacyFileCache {
+                stamp,
+                event: cached_event,
+                warnings: file_warnings,
+            },
+        );
+        cache.mark_dirty();
+    }
+
+    let before = cache.opencode_legacy_files.len();
+    cache
+        .opencode_legacy_files
+        .retain(|k, _| active_keys.contains(k));
+    if cache.opencode_legacy_files.len() != before {
+        cache.mark_dirty();
+    }
+
+    usage
+}
+
 /// Read OpenCode usage from a SQLite `opencode.db` file strictly read-only.
 pub fn collect_db(db_path: &Path) -> OpencodeUsage {
+    collect_db_inner(db_path).0
+}
+
+fn collect_db_inner(db_path: &Path) -> (OpencodeUsage, bool) {
     let mut usage = OpencodeUsage::default();
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let Ok(conn) = Connection::open_with_flags(db_path, flags) else {
         usage.warnings += 1;
-        return usage;
+        return (usage, false);
     };
     if conn.busy_timeout(BUSY_TIMEOUT).is_err()
         || conn.execute_batch("PRAGMA query_only = ON;").is_err()
     {
         usage.warnings += 1;
-        return usage;
+        return (usage, false);
     }
 
     let schema = match inspect_message_schema(&conn) {
         Ok(schema) => schema,
         Err(SchemaReadError::Unsupported) => {
             usage.unsupported_schema = Some(UNSUPPORTED_SCHEMA_HINT.to_string());
-            return usage;
+            return (usage, true);
         }
         Err(SchemaReadError::IoOrLocked) => {
             usage.warnings += 1;
-            return usage;
+            return (usage, false);
         }
     };
 
@@ -140,13 +296,14 @@ pub fn collect_db(db_path: &Path) -> OpencodeUsage {
 
     let Ok(mut stmt) = conn.prepare(sql) else {
         usage.warnings += 1;
-        return usage;
+        return (usage, false);
     };
     let Ok(mut rows) = stmt.query([]) else {
         usage.warnings += 1;
-        return usage;
+        return (usage, false);
     };
 
+    let mut cacheable = true;
     loop {
         match rows.next() {
             Ok(Some(row)) => {
@@ -164,12 +321,13 @@ pub fn collect_db(db_path: &Path) -> OpencodeUsage {
             Ok(None) => break,
             Err(_) => {
                 usage.warnings += 1;
+                cacheable = false;
                 break;
             }
         }
     }
 
-    usage
+    (usage, cacheable)
 }
 
 struct MessageSchema {

@@ -2,12 +2,12 @@
 
 use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::sources::{agy, claude, opencode, CollectedSource, Harness, Roots, Status};
+use crate::cache::{self, CacheStats, UsageCache};
+use crate::sources::{self, CollectedSource, Harness, Roots, Status};
 
 /// Default dashboard refresh interval in seconds.
 pub const DEFAULT_REFRESH_SECS: u64 = 2;
@@ -21,82 +21,77 @@ pub struct HarnessRefresh {
 
 /// Collect usage for every harness independently so one failure cannot stop the others.
 pub fn collect_all(roots: &Roots) -> Vec<HarnessRefresh> {
-    Harness::ALL
+    let cache_file = cache::cache_path(roots);
+    let (mut usage_cache, _) = UsageCache::load(&cache_file);
+    let results = Harness::ALL
         .iter()
         .map(|&harness| HarnessRefresh {
             harness,
-            result: collect_harness(roots, harness),
+            result: collect_harness_isolated(roots, harness, &mut usage_cache),
         })
-        .collect()
+        .collect();
+    let _ = usage_cache.save_if_dirty(&cache_file);
+    results
 }
 
 /// Collect usage for one harness, isolating panics and unreadable sources as errors.
 pub fn collect_harness(roots: &Roots, harness: Harness) -> Result<CollectedSource, String> {
-    let outcome = catch_unwind(AssertUnwindSafe(|| collect_harness_inner(roots, harness)));
-    match outcome {
-        Ok(result) => result,
-        Err(_) => Err(format!("{} collection panicked", harness.name())),
-    }
+    let cache_file = cache::cache_path(roots);
+    let (mut usage_cache, _) = UsageCache::load(&cache_file);
+    let result = collect_harness_isolated(roots, harness, &mut usage_cache);
+    let _ = usage_cache.save_if_dirty(&cache_file);
+    result
 }
 
-fn collect_harness_inner(roots: &Roots, harness: Harness) -> Result<CollectedSource, String> {
-    let paths: Vec<PathBuf> = roots
-        .candidates(harness)
-        .into_iter()
-        .filter(|p| p.exists())
-        .collect();
-    if paths.is_empty() {
-        return Ok(CollectedSource {
-            harness,
-            status: Status::NotFound,
-            paths,
-            events: Vec::new(),
-            warnings: 0,
-            hint: None,
-        });
-    }
-
-    let mut collected = CollectedSource {
-        harness,
-        status: Status::Found,
-        paths,
-        events: Vec::new(),
-        warnings: 0,
-        hint: None,
-    };
-
+fn collect_harness_isolated(
+    roots: &Roots,
+    harness: Harness,
+    usage_cache: &mut UsageCache,
+) -> Result<CollectedSource, String> {
+    let mut scratch = UsageCache::default();
     match harness {
-        Harness::ClaudeCode => {
-            let result = claude::collect(&collected.paths[0]);
-            collected.warnings = result.warnings;
-            collected.events = result.events;
-        }
-        Harness::Agy => {
-            let result = agy::collect_all(&collected.paths);
-            collected.warnings = result.warnings;
-            collected.events = result.events;
-        }
+        Harness::ClaudeCode => scratch.claude_files = usage_cache.claude_files.clone(),
+        Harness::Agy => scratch.agy_files = usage_cache.agy_files.clone(),
         Harness::Opencode => {
-            let result = opencode::collect_all(&collected.paths);
-            collected.warnings = result.warnings;
-            if let Some(hint) = result.unsupported_schema {
-                collected.status = Status::UnsupportedSchema;
-                collected.hint = Some(hint);
-            } else {
-                collected.events = result.events;
-            }
+            scratch.opencode_dbs = usage_cache.opencode_dbs.clone();
+            scratch.opencode_legacy_files = usage_cache.opencode_legacy_files.clone();
         }
     }
 
-    if collected.status == Status::Found && collected.events.is_empty() && collected.warnings > 0 {
-        return Err(format!(
-            "failed to read {} ({} warnings)",
-            harness.name(),
-            collected.warnings
-        ));
-    }
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let mut stats = CacheStats::default();
+        let collected = sources::collect_harness_cached(roots, harness, &mut scratch, &mut stats);
+        if collected.status == Status::Found
+            && collected.events.is_empty()
+            && collected.warnings > 0
+        {
+            return Err(format!(
+                "failed to read {} ({} warnings)",
+                harness.name(),
+                collected.warnings
+            ));
+        }
+        Ok((collected, scratch))
+    }));
 
-    Ok(collected)
+    match outcome {
+        Ok(Ok((collected, updated))) => {
+            if updated.is_dirty() {
+                match harness {
+                    Harness::ClaudeCode => usage_cache.claude_files = updated.claude_files,
+                    Harness::Agy => usage_cache.agy_files = updated.agy_files,
+                    Harness::Opencode => {
+                        usage_cache.opencode_dbs = updated.opencode_dbs;
+                        usage_cache.opencode_legacy_files = updated.opencode_legacy_files;
+                    }
+                }
+                usage_cache.mark_dirty();
+            }
+            Ok(collected)
+        }
+        Ok(Err(reason)) => Err(reason),
+        Err(_) => Err(format!("{} collection panicked", harness.name())),
+    }
 }
 
 /// Merge a batch of per-harness refresh results into `collected` and `stale`.
