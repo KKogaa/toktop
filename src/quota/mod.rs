@@ -6,6 +6,7 @@
 
 pub mod agy;
 pub mod claude;
+pub mod opencode;
 mod report;
 pub mod runner;
 mod store;
@@ -164,6 +165,7 @@ impl QuotaEngine {
             vec![
                 Box::new(claude::ClaudeQuota::default()),
                 Box::new(agy::AgyQuota::default()),
+                Box::new(opencode::OpencodeQuota),
             ],
             Arc::new(SystemRunner),
         )

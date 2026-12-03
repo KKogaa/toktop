@@ -124,6 +124,18 @@ pub fn gauges(
                 as_of: as_of.clone(),
             });
         }
+        if snap.source == crate::quota::opencode::SOURCE {
+            let until = snap
+                .windows
+                .iter()
+                .filter(|w| w.used_pct.is_some())
+                .filter_map(|w| w.resets_at_ms.filter(|t| *t > now_ms))
+                .max();
+            if let Some(t) = until {
+                let at = format_clock(t, utc_offset_secs);
+                notes.push((rows.len(), format!("{name}: exhausted until {at}")));
+            }
+        }
         if snap.stale || snap.error.is_some() {
             let when = as_of
                 .as_deref()
