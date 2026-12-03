@@ -196,7 +196,9 @@ fn json_window_usage_is_scoped_to_its_window() {
             "input": 1_000_000,
             "output": 2_000_000,
             "cache_read": 3_000_000,
-            "cache_write": 4_000_000
+            "cache_write": 4_000_000,
+            "cost_usd": 64.6,
+            "cache_hit_ratio": 0.75
         })
     );
 }
