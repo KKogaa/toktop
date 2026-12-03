@@ -7,11 +7,14 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::cache::{
+    CacheStats, CachedEvent, ClaudeCachedEntry, ClaudeFileCache, FileStamp, UsageCache,
+};
 use crate::sources::Harness;
 use crate::usage::UsageEvent;
 
@@ -73,6 +76,192 @@ pub fn collect(projects_root: &Path) -> ClaudeUsage {
         read_file(&file, projects_root, &mut usage, &mut seen);
     }
     usage
+}
+
+/// Read every `*.jsonl` under `projects_root` using `cache` to skip unchanged files
+/// and incrementally parse appended lines while preserving cross-file deduplication.
+pub(crate) fn collect_cached(
+    projects_root: &Path,
+    cache: &mut UsageCache,
+    stats: &mut CacheStats,
+) -> ClaudeUsage {
+    let mut usage = ClaudeUsage::default();
+    let files = jsonl_files(projects_root, &mut usage.warnings);
+    let mut active_keys: HashSet<String> = HashSet::with_capacity(files.len());
+
+    for file in &files {
+        let key = file.to_string_lossy().into_owned();
+        active_keys.insert(key.clone());
+
+        let Ok(meta) = fs::metadata(file) else {
+            usage.warnings += 1;
+            continue;
+        };
+        let stamp = FileStamp::from_metadata(&meta);
+
+        let unchanged = cache
+            .claude_files
+            .get(&key)
+            .is_some_and(|cached| cached.stamp == stamp);
+        if unchanged {
+            stats.files_reused += 1;
+            continue;
+        }
+
+        let can_append = cache.claude_files.get(&key).is_some_and(|cached| {
+            cached.stamp.ino == stamp.ino
+                && stamp.size > cached.stamp.size
+                && cached.offset == cached.stamp.size
+        });
+
+        let project = project_from_path(file, projects_root);
+        if can_append {
+            let entry = cache.claude_files.get_mut(&key).unwrap();
+            let mut seen: HashSet<DedupKey> = entry
+                .entries
+                .iter()
+                .map(|item| DedupKey {
+                    message_id: item.message_id.clone(),
+                    request_id: item.request_id.clone(),
+                })
+                .collect();
+            let Some(read) = read_file_from(file, &project, entry.offset, &mut seen) else {
+                usage.warnings += 1;
+                continue;
+            };
+            entry.entries.extend(read.entries);
+            entry.warnings += read.warnings;
+            entry.offset = read.complete_offset;
+            entry.stamp = FileStamp {
+                size: read.end_offset,
+                ..stamp
+            };
+            stats.files_incremental += 1;
+            stats.bytes_parsed += read.bytes_read;
+            cache.mark_dirty();
+        } else {
+            let mut seen = HashSet::new();
+            let Some(read) = read_file_from(file, &project, 0, &mut seen) else {
+                usage.warnings += 1;
+                continue;
+            };
+            cache.claude_files.insert(
+                key,
+                ClaudeFileCache {
+                    stamp: FileStamp {
+                        size: read.end_offset,
+                        ..stamp
+                    },
+                    offset: read.complete_offset,
+                    entries: read.entries,
+                    warnings: read.warnings,
+                },
+            );
+            stats.files_reparsed += 1;
+            stats.bytes_parsed += read.bytes_read;
+            cache.mark_dirty();
+        }
+    }
+
+    let before = cache.claude_files.len();
+    cache.claude_files.retain(|k, _| active_keys.contains(k));
+    if cache.claude_files.len() != before {
+        cache.mark_dirty();
+    }
+
+    let mut global_seen: HashSet<(&str, &str)> = HashSet::new();
+    for file in &files {
+        let key = file.to_string_lossy();
+        if let Some(cached) = cache.claude_files.get(key.as_ref()) {
+            usage.warnings += cached.warnings;
+            for item in &cached.entries {
+                if global_seen.insert((item.message_id.as_str(), item.request_id.as_str())) {
+                    usage.events.push(item.event.to_event(Harness::ClaudeCode));
+                }
+            }
+        }
+    }
+
+    usage
+}
+
+fn project_from_path(path: &Path, projects_root: &Path) -> String {
+    path.parent()
+        .and_then(|parent| parent.strip_prefix(projects_root).ok())
+        .and_then(|relative| relative.components().next())
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+struct FileRead {
+    entries: Vec<ClaudeCachedEntry>,
+    warnings: u64,
+    bytes_read: u64,
+    end_offset: u64,
+    complete_offset: u64,
+}
+
+fn read_file_from(
+    path: &Path,
+    project: &str,
+    start_offset: u64,
+    seen: &mut HashSet<DedupKey>,
+) -> Option<FileRead> {
+    let mut file = fs::File::open(path).ok()?;
+    if start_offset > 0 {
+        file.seek(SeekFrom::Start(start_offset)).ok()?;
+    }
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    let mut entries = Vec::new();
+    let mut warnings = 0;
+    let mut bytes_read: u64 = 0;
+    let mut complete_offset = start_offset;
+    loop {
+        line.clear();
+        let n = match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(n) => n as u64,
+            Err(_) => {
+                warnings += 1;
+                break;
+            }
+        };
+        bytes_read += n;
+        let has_newline = line.ends_with(b"\n");
+        if line.iter().all(u8::is_ascii_whitespace) {
+            complete_offset += n;
+            continue;
+        }
+        match parse_line(&line, project) {
+            Ok(Some((key, event))) => {
+                complete_offset += n;
+                if seen.insert(key.clone()) {
+                    entries.push(ClaudeCachedEntry {
+                        message_id: key.message_id,
+                        request_id: key.request_id,
+                        event: CachedEvent::from_event(&event),
+                    });
+                }
+            }
+            Ok(None) => {
+                complete_offset += n;
+            }
+            Err(()) => {
+                warnings += 1;
+                if has_newline {
+                    complete_offset += n;
+                }
+            }
+        }
+    }
+    Some(FileRead {
+        entries,
+        warnings,
+        bytes_read,
+        end_offset: start_offset + bytes_read,
+        complete_offset,
+    })
 }
 
 fn jsonl_files(root: &Path, warnings: &mut u64) -> Vec<PathBuf> {

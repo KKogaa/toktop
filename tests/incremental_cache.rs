@@ -1,0 +1,454 @@
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+use rusqlite::Connection;
+use toktop::cache::{cache_path, resolve_cache_path, CACHE_VERSION};
+use toktop::sources::{self, claude, Harness, Roots};
+use toktop::usage::UsageTotals;
+
+const TS: &str = "2025-12-31T22:00:00.000Z";
+
+fn claude_line(msg_id: &str, req_id: &str, input: u64, output: u64) -> String {
+    serde_json::json!({
+        "type": "assistant",
+        "timestamp": TS,
+        "cwd": "/workspace/demo",
+        "sessionId": "sess-1",
+        "requestId": req_id,
+        "message": {
+            "id": msg_id,
+            "model": "claude-opus-5-5",
+            "usage": {
+                "input_tokens": input,
+                "output_tokens": output,
+                "cache_read_input_tokens": 10,
+                "cache_creation_input_tokens": 5
+            }
+        }
+    })
+    .to_string()
+        + "\n"
+}
+
+fn agy_line(model: &str, input: u64, output: u64) -> String {
+    serde_json::json!({
+        "type": "PLANNER_RESPONSE",
+        "created_at": TS,
+        "model": model,
+        "input_tokens": input,
+        "output_tokens": output,
+        "cache_read_tokens": 20
+    })
+    .to_string()
+        + "\n"
+}
+
+fn create_opencode_db(home: &Path, wal_mode: bool) -> std::path::PathBuf {
+    let dir = home.join(".local/share/opencode");
+    fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("opencode.db");
+    let conn = Connection::open(&db_path).unwrap();
+    if wal_mode {
+        conn.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
+    }
+    conn.execute_batch(
+        "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT NOT NULL);",
+    )
+    .unwrap();
+    insert_opencode_message(&conn, "m-1", "s-1", 100, 25);
+    db_path
+}
+
+fn insert_opencode_message(conn: &Connection, id: &str, session: &str, input: u64, output: u64) {
+    let data = serde_json::json!({
+        "role": "assistant",
+        "modelID": "glm-5",
+        "providerID": "zai-coding-plan",
+        "path": { "cwd": "/workspace/demo" },
+        "time": { "created": 1_767_218_400_000_i64 },
+        "tokens": {
+            "input": input,
+            "output": output,
+            "reasoning": 0,
+            "cache": { "read": 5, "write": 2 }
+        }
+    })
+    .to_string();
+    conn.execute(
+        "INSERT INTO message (id, session_id, data) VALUES (?1, ?2, ?3)",
+        rusqlite::params![id, session, data],
+    )
+    .unwrap();
+}
+
+fn totals_for(collected: &[sources::CollectedSource], harness: Harness) -> UsageTotals {
+    let mut totals = UsageTotals::default();
+    if let Some(src) = collected.iter().find(|s| s.harness == harness) {
+        for event in &src.events {
+            totals.add_event(event);
+        }
+    }
+    totals
+}
+
+#[test]
+fn warm_cache_skips_reparsing_all_harnesses() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+
+    let claude_dir = home.path().join(".claude/projects/demo");
+    fs::create_dir_all(&claude_dir).unwrap();
+    let c_line = claude_line("msg-1", "req-1", 500, 50);
+    fs::write(claude_dir.join("s1.jsonl"), &c_line).unwrap();
+
+    let agy_dir = home
+        .path()
+        .join(".gemini/antigravity-cli/brain/conv-1/.system_generated/logs");
+    fs::create_dir_all(&agy_dir).unwrap();
+    let a_line = agy_line("gemini-4-neon-medium", 300, 40);
+    fs::write(agy_dir.join("transcript.jsonl"), &a_line).unwrap();
+
+    create_opencode_db(home.path(), true);
+
+    let (cold, cold_stats) = sources::collect_with_stats(&roots);
+    assert!(!cold_stats.rebuilt);
+    assert_eq!(cold_stats.files_reparsed, 2);
+    assert_eq!(cold_stats.files_reused, 0);
+    assert!(!cold_stats.db_reused);
+    assert_eq!(
+        cold_stats.bytes_parsed,
+        (c_line.len() + a_line.len()) as u64
+    );
+    assert!(cache_path(&roots).exists());
+
+    let (warm, warm_stats) = sources::collect_with_stats(&roots);
+    assert!(!warm_stats.rebuilt);
+    assert_eq!(warm_stats.files_reused, 2);
+    assert_eq!(warm_stats.files_incremental, 0);
+    assert_eq!(warm_stats.files_reparsed, 0);
+    assert_eq!(warm_stats.bytes_parsed, 0);
+    assert!(warm_stats.db_reused);
+
+    for harness in Harness::ALL {
+        assert_eq!(totals_for(&warm, harness), totals_for(&cold, harness));
+    }
+}
+
+#[test]
+fn appended_claude_lines_parse_only_new_bytes_and_preserve_dedup() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let claude_dir = home.path().join(".claude/projects/demo");
+    fs::create_dir_all(&claude_dir).unwrap();
+    let transcript = claude_dir.join("s1.jsonl");
+
+    let initial = claude_line("msg-1", "req-1", 100, 20);
+    fs::write(&transcript, &initial).unwrap();
+
+    let (first, first_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(first_stats.files_reparsed, 1);
+    assert_eq!(first_stats.bytes_parsed, initial.len() as u64);
+    assert_eq!(totals_for(&first, Harness::ClaudeCode).input, 100);
+
+    // Append a duplicate content-block line for (msg-1, req-1) plus a genuinely new request.
+    let dup_line = claude_line("msg-1", "req-1", 100, 20);
+    let new_line = claude_line("msg-2", "req-2", 250, 40);
+    let appended = format!("{dup_line}{new_line}");
+    {
+        let mut file = OpenOptions::new().append(true).open(&transcript).unwrap();
+        file.write_all(appended.as_bytes()).unwrap();
+    }
+
+    let (second, second_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(second_stats.files_incremental, 1);
+    assert_eq!(second_stats.files_reparsed, 0);
+    assert_eq!(second_stats.files_reused, 0);
+    assert_eq!(second_stats.bytes_parsed, appended.len() as u64);
+
+    let totals = totals_for(&second, Harness::ClaudeCode);
+    assert_eq!(totals.input, 350);
+    assert_eq!(totals.output, 60);
+
+    // Must match a fresh uncached scan identically.
+    let uncached = claude::collect(&home.path().join(".claude/projects"));
+    let mut uncached_totals = UsageTotals::default();
+    for event in &uncached.events {
+        uncached_totals.add_event(event);
+    }
+    assert_eq!(totals, uncached_totals);
+}
+
+#[test]
+fn claude_cross_file_dedup_survives_cache_and_file_deletion() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let claude_dir = home.path().join(".claude/projects/demo");
+    fs::create_dir_all(&claude_dir).unwrap();
+    let file_a = claude_dir.join("a.jsonl");
+    let file_b = claude_dir.join("b.jsonl");
+
+    fs::write(&file_a, claude_line("msg-shared", "req-shared", 100, 10)).unwrap();
+    fs::write(
+        &file_b,
+        format!(
+            "{}{}",
+            claude_line("msg-shared", "req-shared", 100, 10),
+            claude_line("msg-b", "req-b", 200, 20)
+        ),
+    )
+    .unwrap();
+
+    let (first, _) = sources::collect_with_stats(&roots);
+    assert_eq!(totals_for(&first, Harness::ClaudeCode).input, 300);
+
+    let (warm, warm_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(warm_stats.files_reused, 2);
+    assert_eq!(totals_for(&warm, Harness::ClaudeCode).input, 300);
+
+    // Deleting a.jsonl must keep b.jsonl's copy of (msg-shared, req-shared).
+    fs::remove_file(&file_a).unwrap();
+    let (after_delete, del_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(del_stats.files_reused, 1);
+    assert_eq!(totals_for(&after_delete, Harness::ClaudeCode).input, 300);
+}
+
+#[test]
+fn appended_agy_lines_parse_only_new_bytes() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let agy_dir = home
+        .path()
+        .join(".gemini/antigravity-acp/brain/conv-1/.system_generated/logs");
+    fs::create_dir_all(&agy_dir).unwrap();
+    let transcript = agy_dir.join("transcript.jsonl");
+
+    let initial = agy_line("gemini-4-neon-medium", 120, 30);
+    fs::write(&transcript, &initial).unwrap();
+
+    let (first, first_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(first_stats.bytes_parsed, initial.len() as u64);
+    assert_eq!(totals_for(&first, Harness::Agy).input, 120);
+
+    let appended = agy_line("gemini-4-neon-medium", 80, 15);
+    {
+        let mut file = OpenOptions::new().append(true).open(&transcript).unwrap();
+        file.write_all(appended.as_bytes()).unwrap();
+    }
+
+    let (second, second_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(second_stats.files_incremental, 1);
+    assert_eq!(second_stats.files_reparsed, 0);
+    assert_eq!(second_stats.bytes_parsed, appended.len() as u64);
+    assert_eq!(totals_for(&second, Harness::Agy).input, 200);
+    assert_eq!(totals_for(&second, Harness::Agy).output, 45);
+}
+
+#[test]
+fn truncated_file_triggers_full_reparse() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let claude_dir = home.path().join(".claude/projects/demo");
+    fs::create_dir_all(&claude_dir).unwrap();
+    let transcript = claude_dir.join("s1.jsonl");
+
+    let two_lines = format!(
+        "{}{}",
+        claude_line("msg-1", "req-1", 100, 10),
+        claude_line("msg-2", "req-2", 200, 20)
+    );
+    fs::write(&transcript, &two_lines).unwrap();
+    let (first, _) = sources::collect_with_stats(&roots);
+    assert_eq!(totals_for(&first, Harness::ClaudeCode).input, 300);
+
+    // Truncate to a single line.
+    let one_line = claude_line("msg-3", "req-3", 50, 5);
+    fs::write(&transcript, &one_line).unwrap();
+
+    let (second, stats) = sources::collect_with_stats(&roots);
+    assert_eq!(stats.files_reparsed, 1);
+    assert_eq!(stats.files_incremental, 0);
+    assert_eq!(stats.bytes_parsed, one_line.len() as u64);
+    assert_eq!(totals_for(&second, Harness::ClaudeCode).input, 50);
+}
+
+#[test]
+fn opencode_sqlite_detects_new_rows_in_rollback_and_wal_modes() {
+    for wal_mode in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let roots = Roots {
+            home: home.path().to_path_buf(),
+        };
+        let db_path = create_opencode_db(home.path(), wal_mode);
+
+        let (first, first_stats) = sources::collect_with_stats(&roots);
+        assert!(!first_stats.db_reused);
+        assert_eq!(totals_for(&first, Harness::Opencode).input, 100);
+
+        let (warm, warm_stats) = sources::collect_with_stats(&roots);
+        assert!(warm_stats.db_reused, "wal_mode={wal_mode}");
+        assert_eq!(totals_for(&warm, Harness::Opencode).input, 100);
+
+        // Insert a second row immediately (same filesystem mtime tick and page count).
+        let conn = Connection::open(&db_path).unwrap();
+        insert_opencode_message(&conn, "m-2", "s-1", 250, 35);
+        drop(conn);
+
+        let (updated, updated_stats) = sources::collect_with_stats(&roots);
+        assert!(
+            !updated_stats.db_reused,
+            "new SQLite row must invalidate cache (wal_mode={wal_mode})"
+        );
+        assert_eq!(totals_for(&updated, Harness::Opencode).input, 350);
+
+        let (warm_again, warm_again_stats) = sources::collect_with_stats(&roots);
+        assert!(warm_again_stats.db_reused, "wal_mode={wal_mode}");
+        assert_eq!(totals_for(&warm_again, Harness::Opencode).input, 350);
+    }
+}
+
+#[test]
+fn corrupt_cache_rebuilds_and_reports_correctly() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let claude_dir = home.path().join(".claude/projects/demo");
+    fs::create_dir_all(&claude_dir).unwrap();
+    fs::write(
+        claude_dir.join("s1.jsonl"),
+        claude_line("msg-1", "req-1", 400, 40),
+    )
+    .unwrap();
+
+    let path = cache_path(&roots);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, b"{corrupt json!!!").unwrap();
+
+    let (rebuilt, rebuilt_stats) = sources::collect_with_stats(&roots);
+    assert!(rebuilt_stats.rebuilt);
+    assert_eq!(rebuilt_stats.files_reparsed, 1);
+    assert_eq!(totals_for(&rebuilt, Harness::ClaudeCode).input, 400);
+
+    // Subsequent run uses the freshly rebuilt cache cleanly.
+    let (warm, warm_stats) = sources::collect_with_stats(&roots);
+    assert!(!warm_stats.rebuilt);
+    assert_eq!(warm_stats.files_reused, 1);
+    assert_eq!(warm_stats.bytes_parsed, 0);
+    assert_eq!(totals_for(&warm, Harness::ClaudeCode).input, 400);
+}
+
+#[test]
+fn older_version_cache_rebuilds_and_reports_correctly() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let agy_dir = home
+        .path()
+        .join(".gemini/antigravity-cli/brain/conv-1/.system_generated/logs");
+    fs::create_dir_all(&agy_dir).unwrap();
+    fs::write(
+        agy_dir.join("transcript.jsonl"),
+        agy_line("gemini-4-neon-medium", 750, 75),
+    )
+    .unwrap();
+
+    let path = cache_path(&roots);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let old_cache = serde_json::json!({
+        "version": CACHE_VERSION - 1,
+        "claude_files": {},
+        "agy_files": {},
+        "opencode_dbs": {},
+        "opencode_legacy_files": {}
+    });
+    fs::write(&path, old_cache.to_string()).unwrap();
+
+    let (rebuilt, rebuilt_stats) = sources::collect_with_stats(&roots);
+    assert!(rebuilt_stats.rebuilt);
+    assert_eq!(rebuilt_stats.files_reparsed, 1);
+    assert_eq!(totals_for(&rebuilt, Harness::Agy).input, 750);
+
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["version"], CACHE_VERSION);
+
+    let (warm, warm_stats) = sources::collect_with_stats(&roots);
+    assert!(!warm_stats.rebuilt);
+    assert_eq!(warm_stats.files_reused, 1);
+    assert_eq!(warm_stats.bytes_parsed, 0);
+    assert_eq!(totals_for(&warm, Harness::Agy).input, 750);
+}
+
+#[test]
+fn opencode_legacy_json_reuses_unchanged_and_reparses_modified() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let msg_dir = home
+        .path()
+        .join(".local/share/opencode/storage/message/s-1");
+    fs::create_dir_all(&msg_dir).unwrap();
+    let msg_file = msg_dir.join("m-1.json");
+    let make_msg = |input: u64| {
+        serde_json::json!({
+            "role": "assistant",
+            "modelID": "glm-5",
+            "providerID": "zai-coding-plan",
+            "path": { "cwd": "/workspace/demo" },
+            "time": { "created": 1_767_218_400_000_i64 },
+            "tokens": {
+                "input": input,
+                "output": 20,
+                "reasoning": 0,
+                "cache": { "read": 5, "write": 2 }
+            }
+        })
+        .to_string()
+    };
+    fs::write(&msg_file, make_msg(150)).unwrap();
+
+    let (cold, cold_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(cold_stats.files_reparsed, 1);
+    assert_eq!(totals_for(&cold, Harness::Opencode).input, 150);
+
+    let (warm, warm_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(warm_stats.files_reused, 1);
+    assert_eq!(warm_stats.bytes_parsed, 0);
+    assert_eq!(totals_for(&warm, Harness::Opencode).input, 150);
+
+    fs::write(&msg_file, make_msg(2750)).unwrap();
+    let (updated, updated_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(updated_stats.files_reparsed, 1);
+    assert_eq!(totals_for(&updated, Harness::Opencode).input, 2750);
+}
+
+#[test]
+fn resolve_cache_path_respects_xdg_cache_home_and_falls_back() {
+    let roots = Roots {
+        home: "/home/tester".into(),
+    };
+    assert_eq!(
+        resolve_cache_path(&roots, Some("/var/tmp/xdg-cache".into())),
+        Path::new("/var/tmp/xdg-cache/toktop/usage-cache.json")
+    );
+    assert_eq!(
+        resolve_cache_path(&roots, None),
+        Path::new("/home/tester/.cache/toktop/usage-cache.json")
+    );
+    assert_eq!(
+        resolve_cache_path(&roots, Some("".into())),
+        Path::new("/home/tester/.cache/toktop/usage-cache.json")
+    );
+}
