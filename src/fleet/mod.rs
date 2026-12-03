@@ -7,11 +7,13 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 pub mod limits;
+pub mod mark;
 pub mod models;
 pub mod report;
 pub mod state;
 
 pub use limits::{Calibration, Meter, OutputUsage, DRIFT_THRESHOLD_PCT};
+pub use mark::{MarkCommand, MarkError, MarkRunner, MarkState, SystemMarkRunner};
 pub use models::{FleetModels, HarnessConfig, WindowLimit, DEFAULT_THRESHOLD};
 pub use report::{ModelHeadroomReport, ModelState};
 pub use state::{Mark, RouteState, Until};
@@ -127,6 +129,32 @@ impl Headroom {
             .get(harness)
             .and_then(|c| c.calibration(model, window));
         Calibration::new(measured, calibrated)
+    }
+
+    /// The `fleet-route mark` command that flips `model` between exhausted and ok.
+    /// Clearing an active mark targets the exact mark key blocking `model`; marking an ok model
+    /// exhausted targets `<harness>:<pool>` when it belongs to a pool, otherwise `<harness>`.
+    pub fn toggle_command(&self, model: &ModelHeadroom) -> MarkCommand {
+        match &model.availability {
+            Availability::Exhausted { key, .. } => MarkCommand {
+                target: key.clone(),
+                state: MarkState::Ok,
+            },
+            Availability::Ok => {
+                let target = self
+                    .harnesses
+                    .get(&model.harness)
+                    .and_then(|h| h.pool_of(&model.model))
+                    .map_or_else(
+                        || model.harness.clone(),
+                        |pool| format!("{}:{pool}", model.harness),
+                    );
+                MarkCommand {
+                    target,
+                    state: MarkState::Exhausted,
+                }
+            }
+        }
     }
 }
 
