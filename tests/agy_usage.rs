@@ -395,3 +395,264 @@ fn missing_agy_dirs_shows_not_found() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("agy          not found"));
 }
+
+#[test]
+fn explicit_workspace_headers_and_cwd_attribute_agy_session() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("brain");
+
+    let active_ws = format!(
+        "{}\n{}\n{}\n",
+        serde_json::json!({
+            "type": "USER_INPUT",
+            "content": "Active Workspaces:\n- /workspace/toktop\n"
+        }),
+        serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-11-01T10:00:01Z",
+            "model": "gemini-3-pro",
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "cache_read_tokens": 50
+        }),
+        serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-11-01T10:00:05Z",
+            "model": "gemini-3-pro",
+            "input_tokens": 40,
+            "output_tokens": 10,
+            "cache_read_tokens": 10
+        }),
+    );
+    write_transcript(&root, "conv-active-ws", active_ws.as_bytes());
+
+    let cwd_header = format!(
+        "{}\n{}\n",
+        serde_json::json!({
+            "type": "SYSTEM_MESSAGE",
+            "content": "Command Working Directory: /workspace/other/\n"
+        }),
+        serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-11-01T11:00:01Z",
+            "model": "gemini-3-flash",
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "cache_read_tokens": 0
+        }),
+    );
+    write_transcript(&root, "conv-cwd-header", cwd_header.as_bytes());
+
+    let direct_cwd = format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "cwd": "/workspace/direct",
+            "created_at": "2026-11-01T12:00:01Z",
+            "model": "gemini-3-pro",
+            "input_tokens": 15,
+            "output_tokens": 3,
+            "cache_read_tokens": 0
+        }),
+    );
+    write_transcript(&root, "conv-direct-cwd", direct_cwd.as_bytes());
+
+    let collected = agy::collect(&root);
+    assert_eq!(collected.warnings, 0);
+    assert_eq!(collected.events.len(), 4);
+
+    let active_projects: Vec<&str> = collected
+        .events
+        .iter()
+        .filter(|e| e.session == "conv-active-ws")
+        .map(|e| e.project.as_str())
+        .collect();
+    assert_eq!(
+        active_projects,
+        vec!["/workspace/toktop", "/workspace/toktop"]
+    );
+
+    let other = collected
+        .events
+        .iter()
+        .find(|e| e.session == "conv-cwd-header")
+        .unwrap();
+    assert_eq!(other.project, "/workspace/other");
+
+    let direct = collected
+        .events
+        .iter()
+        .find(|e| e.session == "conv-direct-cwd")
+        .unwrap();
+    assert_eq!(direct.project, "/workspace/direct");
+}
+
+#[test]
+fn tool_calls_and_file_uris_resolve_git_roots_worktrees_and_common_ancestors() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("brain");
+
+    let repo_dir = home.path().join("my-repo");
+    fs::create_dir_all(repo_dir.join(".git")).unwrap();
+    fs::create_dir_all(repo_dir.join("src")).unwrap();
+    let repo_file = repo_dir.join("src/main.rs");
+    fs::write(&repo_file, "fn main() {}\n").unwrap();
+
+    let quoted_path = format!("\"{}\"", repo_file.display());
+    let tool_call_transcript = format!(
+        "{}\n{}\n",
+        serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-11-01T10:00:01Z",
+            "model": "gemini-3-pro",
+            "input_tokens": 50,
+            "output_tokens": 10,
+            "cache_read_tokens": 20
+        }),
+        serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-11-01T10:00:02Z",
+            "model": "gemini-3-pro",
+            "input_tokens": 60,
+            "output_tokens": 15,
+            "cache_read_tokens": 30,
+            "tool_calls": [
+                {
+                    "name": "read_file",
+                    "args": { "Path": quoted_path }
+                }
+            ]
+        }),
+    );
+    write_transcript(&root, "conv-git-repo", tool_call_transcript.as_bytes());
+
+    let wt_dir = home.path().join("wt-repo");
+    fs::create_dir_all(wt_dir.join("docs")).unwrap();
+    fs::write(
+        wt_dir.join(".git"),
+        "gitdir: /synthetic/.git/worktrees/wt\n",
+    )
+    .unwrap();
+    let wt_doc = wt_dir.join("docs/brief.md");
+    fs::write(&wt_doc, "# brief\n").unwrap();
+
+    let uri_transcript = format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-11-01T10:05:00Z",
+            "model": "gemini-3-pro",
+            "input_tokens": 30,
+            "output_tokens": 5,
+            "cache_read_tokens": 10,
+            "content": format!("See [brief.md](file://{}#L1-L5).", wt_doc.display())
+        }),
+    );
+    write_transcript(&root, "conv-git-wt", uri_transcript.as_bytes());
+
+    let deleted_ao_wt = format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-11-01T10:10:00Z",
+            "model": "gemini-3-pro",
+            "input_tokens": 25,
+            "output_tokens": 5,
+            "cache_read_tokens": 0,
+            "tool_calls": [
+                {
+                    "name": "read_file",
+                    "args": { "Path": "\"/home/tester/.ao/data/worktrees/toktop/toktop-52/src/tui/projects.rs\"" }
+                }
+            ]
+        }),
+    );
+    write_transcript(&root, "conv-ao-wt", deleted_ao_wt.as_bytes());
+
+    let common_ancestor_transcript = format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-11-01T10:15:00Z",
+            "model": "gemini-3-pro",
+            "input_tokens": 20,
+            "output_tokens": 4,
+            "cache_read_tokens": 0,
+            "tool_calls": [
+                { "name": "read_file", "args": { "Path": "/work/demo/src/lib.rs" } },
+                { "name": "read_file", "args": { "Path": "/work/demo/Cargo.toml" } }
+            ]
+        }),
+    );
+    write_transcript(
+        &root,
+        "conv-common-ancestor",
+        common_ancestor_transcript.as_bytes(),
+    );
+
+    let collected = agy::collect(&root);
+    assert_eq!(collected.warnings, 0);
+
+    let repo_projects: Vec<&str> = collected
+        .events
+        .iter()
+        .filter(|e| e.session == "conv-git-repo")
+        .map(|e| e.project.as_str())
+        .collect();
+    let expected_repo = repo_dir.to_str().unwrap();
+    assert_eq!(repo_projects, vec![expected_repo, expected_repo]);
+
+    let wt_event = collected
+        .events
+        .iter()
+        .find(|e| e.session == "conv-git-wt")
+        .unwrap();
+    assert_eq!(wt_event.project, wt_dir.to_str().unwrap());
+
+    let ao_wt_event = collected
+        .events
+        .iter()
+        .find(|e| e.session == "conv-ao-wt")
+        .unwrap();
+    assert_eq!(
+        ao_wt_event.project,
+        "/home/tester/.ao/data/worktrees/toktop/toktop-52"
+    );
+
+    let common_event = collected
+        .events
+        .iter()
+        .find(|e| e.session == "conv-common-ancestor")
+        .unwrap();
+    assert_eq!(common_event.project, "/work/demo");
+}
+
+#[test]
+fn internal_and_temp_paths_only_fall_back_to_unattributed() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("brain");
+
+    let transcript = format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-11-01T10:00:01Z",
+            "model": "gemini-3-pro",
+            "input_tokens": 80,
+            "output_tokens": 10,
+            "cache_read_tokens": 40,
+            "content": "Read file:///home/tester/.gemini/antigravity-acp/brain/conv-1/notes.md",
+            "tool_calls": [
+                { "name": "read_file", "args": { "Path": "\"/home/tester/.aiglobal/fleet-models.json\"" } },
+                { "name": "read_file", "args": { "Path": "\"/home/tester/.ao/data/artifacts/toktop-1/out.md\"" } },
+                { "name": "read_file", "args": { "Path": "\"/tmp/scratch.txt\"" } }
+            ]
+        }),
+    );
+    write_transcript(&root, "conv-internal-only", transcript.as_bytes());
+
+    let collected = agy::collect(&root);
+    assert_eq!(collected.warnings, 0);
+    assert_eq!(collected.events.len(), 1);
+    assert_eq!(collected.events[0].project, "unattributed");
+}

@@ -5,7 +5,10 @@ use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use toktop::fleet::FleetPaths;
 use toktop::sources::{CollectedSource, Harness, Roots, Status};
-use toktop::tui::projects::{format_cost, format_harness_split};
+use toktop::tui::projects::{
+    agy_unattributed_share, format_agy_unattributed_share, format_cost, format_harness_split,
+    AgyUnattributedShare,
+};
 use toktop::tui::{self, action_for, Action, App, Outcome, View};
 use toktop::usage::{
     parse_timestamp_ms, usage_by_project, usage_by_project_in_window, UsageEvent, UsageTotals,
@@ -518,5 +521,146 @@ fn usage_by_session_splits_per_session_and_filters_by_project() {
     assert_eq!(
         usage_by_session_with_prices(&events, None, &prices).len(),
         3
+    );
+}
+
+#[test]
+fn agy_unattributed_share_computes_ratio_and_handles_edge_cases() {
+    let mixed = usage_by_project(&[
+        event(
+            Harness::Agy,
+            "/work/toktop",
+            "gemini-4-neon-high",
+            1,
+            750_000,
+        ),
+        event(
+            Harness::Agy,
+            "unattributed",
+            "gemini-4-neon-high",
+            1,
+            250_000,
+        ),
+        event(
+            Harness::ClaudeCode,
+            "unattributed",
+            "claude-sonnet-4",
+            1,
+            900_000,
+        ),
+    ]);
+    let share = agy_unattributed_share(&mixed).unwrap();
+    assert_eq!(
+        share,
+        AgyUnattributedShare {
+            unattributed: 250_000,
+            total: 1_000_000,
+        }
+    );
+    assert!((share.percent() - 25.0).abs() < 1e-6);
+    assert_eq!(
+        format_agy_unattributed_share(&share),
+        "agy unattributed: 25.0% (250.0k / 1.0M)"
+    );
+
+    let all_attributed = usage_by_project(&[event(
+        Harness::Agy,
+        "/work/toktop",
+        "gemini-4-neon-high",
+        1,
+        500_000,
+    )]);
+    assert_eq!(
+        format_agy_unattributed_share(&agy_unattributed_share(&all_attributed).unwrap()),
+        "agy unattributed: 0.0% (0 / 500.0k)"
+    );
+
+    let no_agy = usage_by_project(&[event(
+        Harness::ClaudeCode,
+        "/work/toktop",
+        "claude-sonnet-4",
+        1,
+        500_000,
+    )]);
+    assert_eq!(agy_unattributed_share(&no_agy), None);
+}
+
+#[test]
+fn projects_view_displays_unattributed_share_of_agy_tokens() {
+    let roots = Roots {
+        home: PathBuf::from("/synthetic-home"),
+    };
+    let collected = vec![
+        source(
+            Harness::ClaudeCode,
+            Status::Found,
+            vec![event(
+                Harness::ClaudeCode,
+                "/work/toktop",
+                "claude-sonnet-4",
+                1,
+                1_000_000,
+            )],
+        ),
+        source(
+            Harness::Agy,
+            Status::Found,
+            vec![
+                event(
+                    Harness::Agy,
+                    "/work/toktop",
+                    "gemini-4-neon-high",
+                    1,
+                    750_000,
+                ),
+                event(
+                    Harness::Agy,
+                    "unattributed",
+                    "gemini-4-neon-high",
+                    1,
+                    250_000,
+                ),
+            ],
+        ),
+    ];
+
+    let app = App {
+        view: View::Projects,
+        window: Window::H24,
+        collected: Some(collected),
+        ..App::default()
+    };
+    let out = screen(110, 14, &app, &roots);
+    assert!(
+        out.contains("agy unattributed: 25.0% (250.0k / 1.0M)"),
+        "unattributed share missing:\n{out}"
+    );
+
+    let min_out = screen(tui::MIN_WIDTH, tui::MIN_HEIGHT, &app, &roots);
+    assert!(
+        min_out.contains("agy unattributed: 25.0% (250.0k / 1.0M)"),
+        "unattributed share missing at min size:\n{min_out}"
+    );
+
+    let claude_only = App {
+        view: View::Projects,
+        window: Window::H24,
+        collected: Some(vec![source(
+            Harness::ClaudeCode,
+            Status::Found,
+            vec![event(
+                Harness::ClaudeCode,
+                "/work/toktop",
+                "claude-sonnet-4",
+                1,
+                100_000,
+            )],
+        )]),
+        ..App::default()
+    };
+    let out_claude_only = screen(110, 14, &claude_only, &roots);
+    assert!(
+        !out_claude_only.contains("agy unattributed:"),
+        "unexpected agy unattributed line without agy tokens:\n{out_claude_only}"
     );
 }
