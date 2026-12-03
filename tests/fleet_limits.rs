@@ -105,7 +105,7 @@ fn render(
 ) -> (Vec<String>, ratatui::buffer::Buffer) {
     let mut terminal = Terminal::new(TestBackend::new(200, 20)).unwrap();
     terminal
-        .draw(|frame| headroom::render(frame, frame.area(), h, window, collected, now()))
+        .draw(|frame| headroom::render(frame, frame.area(), h, window, collected, &[], now()))
         .unwrap();
     let buf = terminal.backend().buffer().clone();
     let lines = (0..buf.area.height)
@@ -234,68 +234,70 @@ fn headroom_meter_uses_the_harness_limit_for_the_window() {
 }
 
 #[test]
-fn headroom_view_shows_bars_against_the_limit_and_no_limit_text() {
+fn limit_meter_shows_only_for_harnesses_that_set_one() {
     let (_home, _roots, paths) = setup(Some(MODELS));
     let h = Headroom::load(&paths, now());
     let data = collected();
     let (screen, buf) = render(&h, Window::H5, Some(&data));
 
     assert!(line(&screen, "toktop").contains(" 5h "));
-    assert!(line(&screen, "harness").contains("output 5h / limit"));
-    let opus = line(&screen, "claude-opus-*");
-    assert!(opus.contains("███████░░░  72% 180.0k/250.0k"), "{opus}");
-    let sonnet = line(&screen, "claude-sonnet-*");
-    assert!(sonnet.contains("░  12% 30.0k/250.0k"), "{sonnet}");
-    assert_eq!(
-        style_at(&screen, &buf, "claude-sonnet-*", "█").0,
-        Color::Green
-    );
+    // claude-code: 210k of 250k is 84%, above the 0.8 threshold.
+    let meter = line(&screen, "output 5h");
+    assert!(meter.contains("████████░░  84% 210.0k/250.0k"), "{meter}");
+    assert_eq!(screen.iter().filter(|l| l.contains("output 5h")).count(), 1);
+    let (fg, modifier) = style_at(&screen, &buf, "output 5h", "█");
+    assert_eq!(fg, Color::Yellow);
+    assert!(modifier.contains(Modifier::BOLD));
 
-    // claude-code total: 210k of 250k is 84%, above the 0.8 threshold.
-    let total = screen
-        .iter()
-        .find(|l| l.contains("total") && l.contains("250.0k"))
-        .unwrap();
-    assert!(total.contains("████████░░  84% 210.0k/250.0k"), "{total}");
-    let y = screen.iter().position(|l| l == total).unwrap();
-    let x = total[..total.find('█').unwrap()].chars().count() as u16;
-    let cell = &buf[(x, y as u16)];
-    assert_eq!(cell.fg, Color::Yellow);
-    assert!(cell.modifier.contains(Modifier::BOLD));
-
-    assert!(line(&screen, "gemini-4-neon-*").contains("7000 no limit"));
-    assert!(line(&screen, "zai-coding-plan/glm-*").contains("0 no limit"));
-    assert!(!line(&screen, "gemini-4-neon-*").contains('░'));
-    assert!(line(&screen, "limits are per harness")
-        .contains("its models share one 5h output-token cap"));
+    for gone in [
+        "no limit",
+        "total",
+        "n/a",
+        "calibration",
+        "limits are per harness",
+    ] {
+        assert!(screen.iter().all(|l| !l.contains(gone)), "{gone}");
+    }
+    assert!(screen.iter().all(|l| !l.contains("not configured")));
 }
 
 #[test]
-fn model_above_the_threshold_is_highlighted_as_a_warning() {
+fn meter_below_the_threshold_is_a_normal_bar() {
     let (_home, _roots, paths) = setup(Some(MODELS));
     let h = Headroom::load(&paths, now());
     let data = vec![source(
         Harness::ClaudeCode,
-        vec![event(Harness::ClaudeCode, "claude-sonnet-5-5", 1, 240_000)],
+        vec![event(Harness::ClaudeCode, "claude-sonnet-5-5", 1, 30_000)],
     )];
     let (screen, buf) = render(&h, Window::H5, Some(&data));
-    assert!(line(&screen, "claude-sonnet-*").contains("96% 240.0k/250.0k"));
-    let (fg, modifier) = style_at(&screen, &buf, "claude-sonnet-*", "█");
-    assert_eq!(fg, Color::Yellow);
-    assert!(modifier.contains(Modifier::BOLD));
-    let (fg, _) = style_at(&screen, &buf, "claude-opus-*", "░");
-    assert_eq!(fg, Color::Green, "0% stays a normal bar");
+    assert!(line(&screen, "output 5h").contains("█░░░░░░░░░  12% 30.0k/250.0k"));
+    assert_eq!(style_at(&screen, &buf, "output 5h", "█").0, Color::Green);
 }
 
 #[test]
-fn uncalibrated_window_shows_usage_with_no_limit() {
+fn window_without_a_limit_shows_no_meter_and_one_not_configured_line() {
     let (_home, _roots, paths) = setup(Some(MODELS));
     let h = Headroom::load(&paths, now());
     let data = collected();
     let (screen, _) = render(&h, Window::D7, Some(&data));
     assert!(line(&screen, "toktop").contains(" 7d "));
-    assert!(line(&screen, "claude-opus-*").contains("680.0k no limit"));
-    assert!(screen.iter().all(|l| !l.contains('█')));
+    assert!(screen
+        .iter()
+        .all(|l| !l.contains('█') && !l.contains("output 7d")));
+    // claude-code still sets a 5h limit, so the view is not "limits not configured".
+    assert!(screen.iter().all(|l| !l.contains("not configured")));
+
+    let no_limits = r#"{"allowed": {"agy": ["gemini-*"]}, "harnesses": {"agy": {"limits": {}}}}"#;
+    let (_home, _roots, paths) = setup(Some(no_limits));
+    let h = Headroom::load(&paths, now());
+    let (screen, _) = render(&h, Window::H5, Some(&data));
+    let lines: Vec<_> = screen
+        .iter()
+        .filter(|l| l.contains("not configured"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{screen:?}");
+    assert!(lines[0].contains("output-token limits not configured in fleet-models.json"));
+    assert!(screen.iter().all(|l| !l.contains("no limit")));
 }
 
 #[test]
@@ -303,7 +305,7 @@ fn headroom_view_waits_for_the_first_collection() {
     let (_home, _roots, paths) = setup(Some(MODELS));
     let h = Headroom::load(&paths, now());
     let (screen, _) = render(&h, Window::H5, None);
-    assert!(line(&screen, "claude-opus-*").contains("collecting..."));
+    assert!(line(&screen, "output 5h").contains("collecting..."));
 }
 
 #[test]
@@ -435,7 +437,7 @@ fn long_path_parse_error_is_not_clipped_at_minimum_width() {
 
     let mut terminal = Terminal::new(TestBackend::new(tui::MIN_WIDTH, 16)).unwrap();
     terminal
-        .draw(|frame| headroom::render(frame, frame.area(), &h, Window::H5, Some(&[]), now()))
+        .draw(|frame| headroom::render(frame, frame.area(), &h, Window::H5, Some(&[]), &[], now()))
         .unwrap();
     let buf = terminal.backend().buffer();
     let rows: Vec<String> = (0..buf.area.height)

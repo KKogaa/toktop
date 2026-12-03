@@ -1,22 +1,28 @@
-//! Headroom view: every model fleet-route may use, exhausted or ok, and its output tokens in
-//! the selected window against its harness's limit.
+//! Headroom view: per harness, the real quota left (5h and weekly gauge rows from the quota
+//! snapshots) next to each model's fleet-route state, with a flag where the two disagree.
+//! An output-token meter shows only for harnesses whose fleet-models.json sets a limit.
 
 use ratatui::prelude::*;
-use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::Paragraph;
 
 use super::chrome::{self, Key};
-use super::theme::{self, Tone};
-
 use super::overview::format_tokens;
+use super::theme::{self, Tone};
+use super::widgets::{gauge_line, GaugeRow};
 use crate::fleet::{
     Availability, Calibration, Headroom, MarkCommand, MarkRunner, Meter, ModelHeadroom,
     OutputUsage, Until, DRIFT_THRESHOLD_PCT,
 };
+use crate::quota::{QuotaSnapshot, WindowQuota};
 use crate::sources::CollectedSource;
 use crate::usage::{parse_timestamp_ms, Window};
 
-/// Cells in a usage bar.
+/// Cells in an output-token bar.
 const BAR_WIDTH: usize = 10;
+/// A window with at least this much left counts as "room" when checking a mark.
+const ROOM_PCT: f64 = 10.0;
+/// Below this share left a gauge turns to a warning.
+const LOW_PCT: f64 = 20.0;
 
 const HEADROOM_KEYS: &[Key] = &[
     Key::new("j/k", "select", 1),
@@ -148,6 +154,7 @@ pub fn render(
     headroom: &Headroom,
     window: Window,
     collected: Option<&[CollectedSource]>,
+    quota: &[QuotaSnapshot],
     now_ms: i64,
 ) {
     render_state(
@@ -156,18 +163,21 @@ pub fn render(
         headroom,
         window,
         collected,
+        quota,
         &HeadroomState::default(),
         now_ms,
     );
 }
 
 /// Draw the view with selection, confirmation prompt, and toggle feedback from `state`.
+#[allow(clippy::too_many_arguments)]
 pub fn render_state(
     frame: &mut Frame,
     area: Rect,
     headroom: &Headroom,
     window: Window,
     collected: Option<&[CollectedSource]>,
+    quota: &[QuotaSnapshot],
     state: &HeadroomState,
     now_ms: i64,
 ) {
@@ -209,187 +219,375 @@ pub fn render_state(
         .flat_map(|n| wrap(n, width))
         .map(|l| Line::from(l).style(theme::style(Tone::Warn)))
         .collect();
-    let [table_area, banner_area, footer_area, notice_area] = Layout::vertical([
+    let [body_area, banner_area, notice_area] = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(banner.len() as u16),
-        Constraint::Length(1),
         Constraint::Length(notices.len() as u16),
     ])
     .areas(inner);
 
     let usage = collected.map(|c| OutputUsage::from_collected(c, window, now_ms));
-    let selected_model = selected_index(&headroom.models, state.selected.as_ref());
-    let (table, selected_row) = table(headroom, window, usage.as_ref(), selected_model, now_ms);
-    let mut table_state = TableState::default().with_selected(selected_row);
-    frame.render_stateful_widget(table, table_area, &mut table_state);
+    let selected = selected_index(&headroom.models, state.selected.as_ref());
+    let body = body(
+        headroom,
+        quota,
+        usage.as_ref(),
+        window,
+        selected,
+        width,
+        now_ms,
+    );
+    let height = usize::from(body_area.height);
+    let offset = body
+        .selected_end
+        .map_or(0, |end| (end + 1).saturating_sub(height))
+        .min(body.lines.len().saturating_sub(height));
+    let visible: Vec<Line> = body.lines.into_iter().skip(offset).take(height).collect();
+    frame.render_widget(Paragraph::new(visible), body_area);
     if !banner.is_empty() {
         frame.render_widget(Paragraph::new(banner), banner_area);
     }
-    frame.render_widget(
-        Paragraph::new(format!(
-            "limits are per harness: its models share one {window} output-token cap"
-        ))
-        .style(theme::style(Tone::Muted)),
-        footer_area,
-    );
     frame.render_widget(Paragraph::new(notices), notice_area);
 }
 
-fn table(
+struct Body {
+    lines: Vec<Line<'static>>,
+    /// Index of the last line that belongs to the selected model, to keep it on screen.
+    selected_end: Option<usize>,
+}
+
+fn body(
     headroom: &Headroom,
-    window: Window,
+    quota: &[QuotaSnapshot],
     usage: Option<&OutputUsage>,
-    selected_model: Option<usize>,
+    window: Window,
+    selected: Option<usize>,
+    width: usize,
     now_ms: i64,
-) -> (Table<'static>, Option<usize>) {
-    let usage_cell = |harness: &str, used: Option<u64>| match used {
-        None => Cell::from(Span::styled("collecting...", theme::style(Tone::Muted))),
-        Some(used) => meter_cell(headroom.meter(harness, used, window)),
-    };
-    let cal_cell = |harness: &str, model: &str, used: Option<u64>| {
-        let calibrated = headroom
-            .harnesses
-            .get(harness)
-            .and_then(|c| c.calibration(model, window));
-        match (calibrated, used) {
-            (None, _) => Cell::from(Span::styled("n/a", theme::style(Tone::Muted))),
-            (Some(_), None) => Cell::from(Span::styled("collecting...", theme::style(Tone::Muted))),
-            (Some(cal), Some(used)) => calibration_cell(Calibration::new(used, Some(cal))),
+) -> Body {
+    let muted = theme::style(Tone::Muted);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut selected_end = None;
+    let mut i = 0;
+    while i < headroom.models.len() {
+        let harness = headroom.models[i].harness.as_str();
+        let group_end = headroom.models[i..]
+            .iter()
+            .position(|m| m.harness != harness)
+            .map_or(headroom.models.len(), |n| i + n);
+        let snaps: Vec<&QuotaSnapshot> = quota
+            .iter()
+            .filter(|s| s.harness.name() == harness)
+            .collect();
+
+        lines.push(Line::from(Span::styled(
+            truncate(harness, width),
+            Style::new().bold(),
+        )));
+        if snaps.is_empty() {
+            lines.push(Line::from(Span::styled("  quota: not available", muted)));
+        }
+        quota_lines(&mut lines, &snaps, width, now_ms);
+        if let Some(line) = limit_line(headroom, harness, usage, window) {
+            lines.push(line);
+        }
+        for (idx, m) in headroom.models[i..group_end].iter().enumerate() {
+            let idx = i + idx;
+            let is_selected = selected == Some(idx);
+            lines.push(model_line(m, is_selected, width, now_ms));
+            if let Some(cal) = calibration_line(headroom, m, usage, window) {
+                lines.push(cal);
+            }
+            if let Some(text) = mismatch(m, snap_for(headroom, m, &snaps), now_ms) {
+                lines.push(Line::from(Span::styled(
+                    truncate(&format!("    ≠ {text}"), width),
+                    theme::style(Tone::Warn),
+                )));
+            }
+            if is_selected {
+                selected_end = Some(lines.len() - 1);
+            }
+        }
+        i = group_end;
+    }
+    if !headroom.models.is_empty() && !has_limits(headroom) {
+        lines.push(Line::from(Span::styled(
+            truncate(
+                "output-token limits not configured in fleet-models.json",
+                width,
+            ),
+            muted,
+        )));
+    }
+    Body {
+        lines,
+        selected_end,
+    }
+}
+
+fn truncate(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(width.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn quota_lines(
+    lines: &mut Vec<Line<'static>>,
+    snaps: &[&QuotaSnapshot],
+    width: usize,
+    now_ms: i64,
+) {
+    let label_of = |snap: &QuotaSnapshot, w: &WindowQuota| {
+        if snap.group == "all" {
+            w.window.label().to_owned()
+        } else {
+            let name = snap.group.split_whitespace().next().unwrap_or(&snap.group);
+            format!("{name} {}", w.window.label())
         }
     };
-    let mut rows = Vec::new();
-    let mut selected_row = None;
-    for (i, m) in headroom.models.iter().enumerate() {
-        let first = i == 0 || headroom.models[i - 1].harness != m.harness;
-        let last = headroom
-            .models
-            .get(i + 1)
-            .map_or(true, |next| next.harness != m.harness);
-        let measured = usage.map(|u| u.model(&m.harness, &m.model));
-        let (state, marked, until, reason) = state_cells(&m.availability, now_ms);
-        if selected_model == Some(i) {
-            selected_row = Some(rows.len());
+    let label_width = snaps
+        .iter()
+        .flat_map(|s| {
+            s.windows
+                .iter()
+                .filter(|w| !w.disabled)
+                .map(|w| label_of(s, w))
+        })
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(14);
+    for snap in snaps {
+        let as_of = snap.fetched_at_ms.map(|t| clock(t, now_ms));
+        for w in snap.windows.iter().filter(|w| !w.disabled) {
+            let resets = w
+                .resets_at_ms
+                .filter(|t| *t > now_ms)
+                .map(|t| compact(t - now_ms));
+            let label = label_of(snap, w);
+            let row = GaugeRow {
+                label: &label,
+                percent_left: w.left_pct(),
+                resets_in: resets.as_deref(),
+                tone: gauge_tone(snap, w),
+                as_of: as_of.as_deref(),
+            };
+            let mut line = gauge_line(&row, width.saturating_sub(2), label_width);
+            line.spans.insert(0, Span::raw("  "));
+            lines.push(line);
         }
-        rows.push(Row::new(vec![
-            Cell::from(if first {
-                m.harness.clone()
-            } else {
-                String::new()
-            }),
-            Cell::from(m.model.clone()),
-            usage_cell(&m.harness, measured),
-            Cell::from(state),
-            cal_cell(&m.harness, &m.model, measured),
-            Cell::from(marked),
-            Cell::from(until),
-            Cell::from(reason),
+        if let (true, Some(err)) = (snap.stale, &snap.error) {
+            lines.push(Line::from(Span::styled(
+                truncate(&format!("  stale: {err}"), width),
+                theme::style(Tone::Muted),
+            )));
+        }
+    }
+}
+
+fn gauge_tone(snap: &QuotaSnapshot, w: &WindowQuota) -> Tone {
+    match w.left_pct() {
+        None => Tone::Stale,
+        _ if snap.stale => Tone::Stale,
+        Some(left) if left < 0.5 => Tone::Exhausted,
+        Some(left) if left < LOW_PCT => Tone::Warn,
+        Some(_) => Tone::Ok,
+    }
+}
+
+/// `12:30` for today, `19/01` for an earlier day; local time, short enough for the as-of column.
+fn clock(ms: i64, now_ms: i64) -> String {
+    use chrono::{Local, TimeZone};
+    match (
+        Local.timestamp_millis_opt(ms).single(),
+        Local.timestamp_millis_opt(now_ms).single(),
+    ) {
+        (Some(t), Some(now)) if t.date_naive() == now.date_naive() => t.format("%H:%M").to_string(),
+        (Some(t), _) => t.format("%d/%m").to_string(),
+        _ => "?".to_owned(),
+    }
+}
+
+/// `2h13m`, `3d4h`, `41m`.
+fn compact(ms: i64) -> String {
+    let mins = (ms.max(0) + 59_999) / 60_000;
+    match (mins / 1440, mins / 60 % 24, mins % 60) {
+        (0, 0, m) => format!("{m}m"),
+        (0, h, m) => format!("{h}h{m:02}m"),
+        (d, h, _) => format!("{d}d{h}h"),
+    }
+}
+
+/// The quota that speaks for `model`: its pool's group when the quota is split by group
+/// (agy), else the harness-wide one.
+fn snap_for<'a>(
+    headroom: &Headroom,
+    model: &ModelHeadroom,
+    snaps: &[&'a QuotaSnapshot],
+) -> Option<&'a QuotaSnapshot> {
+    let pool = headroom
+        .harnesses
+        .get(&model.harness)
+        .and_then(|h| h.pool_of(&model.model));
+    pool.and_then(|p| snaps.iter().find(|s| group_is_pool(&s.group, p)))
+        .or_else(|| snaps.iter().find(|s| s.group == "all"))
+        .copied()
+}
+
+/// Whether a vendor quota group names a fleet-route pool: the pool is a whole word of the
+/// group, ignoring case (`Gemini Models` is `gemini`, `Claude and GPT models` is `claude`).
+fn group_is_pool(group: &str, pool: &str) -> bool {
+    group
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| word.eq_ignore_ascii_case(pool))
+}
+
+/// Why fleet-route and the quota disagree, or `None` when they agree or the quota is unknown,
+/// stale or already reset.
+fn mismatch(model: &ModelHeadroom, snap: Option<&QuotaSnapshot>, now_ms: i64) -> Option<String> {
+    let snap = snap.filter(|s| !s.stale)?;
+    let left: Vec<f64> = snap
+        .windows
+        .iter()
+        .filter(|w| !w.disabled && w.resets_at_ms.map_or(true, |t| t > now_ms))
+        .filter_map(WindowQuota::left_pct)
+        .collect();
+    let least = left.iter().copied().fold(f64::INFINITY, f64::min);
+    if left.is_empty() {
+        return None;
+    }
+    match (&model.availability, least) {
+        (Availability::Ok, least) if least < 0.5 => {
+            Some("mismatch: quota 0% left, route ok".to_owned())
+        }
+        (Availability::Exhausted { .. }, least) if least >= ROOM_PCT => Some(format!(
+            "mismatch: marked exhausted, quota {least:.0}% left"
+        )),
+        _ => None,
+    }
+}
+
+fn model_line(m: &ModelHeadroom, selected: bool, width: usize, now_ms: i64) -> Line<'static> {
+    let prefix = if selected { "> " } else { "  " };
+    let (tone, state, detail) = match &m.availability {
+        Availability::Ok => (Tone::Ok, "ok".to_owned(), String::new()),
+        Availability::Exhausted { key, mark } => {
+            let mut parts = Vec::new();
+            if let Some(t) = mark.at.as_deref().and_then(parse_timestamp_ms) {
+                parts.push(format!("marked {} ago", format_age(now_ms - t)));
+            }
+            if let Until::At(t) = &mark.until {
+                parts.push(format!("until {t}"));
+            }
+            parts.extend(mark.reason.clone());
+            (
+                Tone::Exhausted,
+                format!("exhausted ({key})"),
+                parts.join(", "),
+            )
+        }
+    };
+    let state_text = format!("{} {state}", tone.symbol());
+    let fixed = prefix.chars().count() + state_text.chars().count() + 2;
+    let name_width = width.saturating_sub(fixed).clamp(8, 24);
+    let name = truncate(&m.model, name_width);
+    let mut spans = vec![
+        Span::raw(format!("{prefix}{name:<name_width$}  ")),
+        Span::styled(state_text, theme::style(tone)),
+    ];
+    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    if !detail.is_empty() && used + 1 < width {
+        spans.push(Span::styled(
+            truncate(&format!(" {detail}"), width - used),
+            theme::style(Tone::Muted),
+        ));
+    }
+    let line = Line::from(spans);
+    if selected {
+        line.style(theme::style(Tone::Selected))
+    } else {
+        line
+    }
+}
+
+/// Output-token meter against the fleet-models.json limit; only for harnesses that set one.
+fn limit_line(
+    headroom: &Headroom,
+    harness: &str,
+    usage: Option<&OutputUsage>,
+    window: Window,
+) -> Option<Line<'static>> {
+    let limit = headroom.harnesses.get(harness)?.limit(window)?;
+    let label = format!("  output {window}  ");
+    let Some(usage) = usage else {
+        return Some(Line::from(vec![
+            Span::raw(label),
+            Span::styled("collecting...", theme::style(Tone::Muted)),
         ]));
-        if last {
-            rows.push(
-                Row::new(vec![
-                    Cell::from(""),
-                    Cell::from("total"),
-                    usage_cell(&m.harness, usage.map(|u| u.harness(&m.harness))),
-                ])
-                .bold(),
-            );
-        }
-    }
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Length(11),
-            Constraint::Length(22),
-            Constraint::Length(30),
-            Constraint::Length(22),
-            Constraint::Length(28),
-            // The mark details give way first so the usage bar stays whole on narrow screens.
-            Constraint::Fill(3),
-            Constraint::Fill(2),
-            Constraint::Fill(1),
-        ],
-    )
-    .header(
-        Row::new(vec![
-            "harness".to_owned(),
-            "model".to_owned(),
-            format!("output {window} / limit"),
-            "state".to_owned(),
-            "calibration".to_owned(),
-            "marked".to_owned(),
-            "until".to_owned(),
-            "reason".to_owned(),
-        ])
-        .bold(),
-    )
-    .row_highlight_style(theme::style(Tone::Selected))
-    .highlight_symbol("> ");
-    (table, selected_row)
+    };
+    let meter = headroom.meter(harness, usage.harness(harness), window);
+    let Meter::Limited { used, warning, .. } = meter else {
+        return None;
+    };
+    let ratio = meter.ratio().unwrap_or(0.0);
+    let filled = ((ratio.min(1.0) * BAR_WIDTH as f64).round() as usize).min(BAR_WIDTH);
+    let text = format!(
+        "{}{} {:>3}% {}/{}",
+        "█".repeat(filled),
+        "░".repeat(BAR_WIDTH - filled),
+        (ratio * 100.0).round() as u64,
+        format_tokens(used),
+        format_tokens(limit),
+    );
+    let tone = if warning { Tone::Warn } else { Tone::Ok };
+    Some(Line::from(vec![
+        Span::raw(label),
+        Span::styled(text, theme::style(tone)),
+    ]))
 }
 
-/// `███████░░░  70% 175.0k/250.0k`, yellow and bold at the warning threshold;
-/// `12.3k no limit` without a limit.
-fn meter_cell(meter: Meter) -> Cell<'static> {
-    match meter {
-        Meter::NoLimit { used } => Cell::from(format!("{} no limit", format_tokens(used))),
-        Meter::Limited {
-            used,
-            limit,
-            warning,
-        } => {
-            let ratio = meter.ratio().unwrap_or(0.0);
-            let filled = ((ratio.min(1.0) * BAR_WIDTH as f64).round() as usize).min(BAR_WIDTH);
-            let text = format!(
-                "{}{} {:>3}% {}/{}",
-                "█".repeat(filled),
-                "░".repeat(BAR_WIDTH - filled),
-                (ratio * 100.0).round() as u64,
-                format_tokens(used),
-                format_tokens(limit),
-            );
-            let span = if warning {
-                Span::styled(text, theme::style(Tone::Warn))
-            } else {
-                Span::styled(text, theme::style(Tone::Ok))
-            };
-            Cell::from(span)
-        }
-    }
+/// Calibration drift, shown only for models fleet-models.json calibrates.
+fn calibration_line(
+    headroom: &Headroom,
+    m: &ModelHeadroom,
+    usage: Option<&OutputUsage>,
+    window: Window,
+) -> Option<Line<'static>> {
+    let calibrated = headroom
+        .harnesses
+        .get(&m.harness)?
+        .calibration(&m.model, window)?;
+    let usage = usage?;
+    let Calibration::Calibrated {
+        measured,
+        calibrated,
+        diff_pct,
+        drift,
+    } = Calibration::new(usage.model(&m.harness, &m.model), Some(calibrated))
+    else {
+        return None;
+    };
+    let pct = format_diff_pct(diff_pct, drift);
+    let text = format!(
+        "    calibration {}/{} {pct}{}",
+        format_tokens(measured),
+        format_tokens(calibrated),
+        if drift { " DRIFT" } else { "" }
+    );
+    Some(Line::from(Span::styled(
+        text,
+        theme::style(if drift { Tone::Warn } else { Tone::Ok }),
+    )))
 }
 
-fn calibration_cell(cal: Calibration) -> Cell<'static> {
-    match cal {
-        Calibration::Uncalibrated { .. } => {
-            Cell::from(Span::styled("n/a", theme::style(Tone::Muted)))
-        }
-        Calibration::Calibrated {
-            measured,
-            calibrated,
-            diff_pct,
-            drift,
-        } => {
-            let pct = format_diff_pct(diff_pct, drift);
-            let text = if drift {
-                format!(
-                    "{}/{} {pct} DRIFT",
-                    format_tokens(measured),
-                    format_tokens(calibrated),
-                )
-            } else {
-                format!(
-                    "{}/{} {pct}",
-                    format_tokens(measured),
-                    format_tokens(calibrated),
-                )
-            };
-            let span = if drift {
-                Span::styled(text, theme::style(Tone::Warn))
-            } else {
-                Span::styled(text, theme::style(Tone::Ok))
-            };
-            Cell::from(span)
-        }
-    }
+fn has_limits(headroom: &Headroom) -> bool {
+    headroom
+        .harnesses
+        .values()
+        .any(|c| Window::ALL.iter().any(|w| c.limit(*w).is_some()))
 }
 
 fn format_diff_pct(diff_pct: f64, drift: bool) -> String {
@@ -400,39 +598,6 @@ fn format_diff_pct(diff_pct: f64, drift: bool) -> String {
         "0%".to_owned()
     } else {
         format!("{rounded:+}%")
-    }
-}
-
-fn state_cells(
-    availability: &Availability,
-    now_ms: i64,
-) -> (Span<'static>, String, String, String) {
-    match availability {
-        Availability::Ok => (
-            Span::styled("ok", theme::style(Tone::Ok)),
-            String::new(),
-            String::new(),
-            String::new(),
-        ),
-        Availability::Exhausted { key, mark } => {
-            let marked = match &mark.at {
-                Some(at) => match parse_timestamp_ms(at) {
-                    Some(at_ms) => format!("{at} ({} ago)", format_age(now_ms - at_ms)),
-                    None => at.clone(),
-                },
-                None => "unknown".to_owned(),
-            };
-            let until = match &mark.until {
-                Until::At(t) => t.clone(),
-                Until::Unknown | Until::Missing => "until cleared".to_owned(),
-            };
-            (
-                Span::styled(format!("exhausted ({key})"), theme::style(Tone::Exhausted)),
-                marked,
-                until,
-                mark.reason.clone().unwrap_or_default(),
-            )
-        }
     }
 }
 

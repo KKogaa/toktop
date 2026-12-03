@@ -1,10 +1,10 @@
  toktop headroom                      5h  24h  7d  30d  all
 
-  harness    model      output 24h  state      calibratio
-> agy        gemini-4-n 0 no limit  ok         n/a
-             claude-opu 0 no limit  ok         n/a
-             flash      0 no limit  ok         n/a
-             total      0 no limit
-  claude-cod opus       80.0k no li ok         n/a
-limits are per harness: its models share one 24h output-toke
+agy
+  ✖ Gemini 5h      ░░░░░░░░░░░░░░░    0% left  resets 41m
+  ● Gemini weekly  ████████░░░░░░░   55% left  resets 2d0h
+> gemini-4-neon-*           ● ok
+    ≠ mismatch: quota 0% left, route ok
+  claude-opus-5-5-*         ● ok
+  flash                     ● ok
 j/k select  m mark  1-5 window  h back  ? help  q quit

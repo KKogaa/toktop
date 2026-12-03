@@ -495,6 +495,7 @@ fn draw_view(
                 &headroom,
                 app.window,
                 app.collected.as_deref(),
+                &app.quota,
                 &app.headroom,
                 now,
             );

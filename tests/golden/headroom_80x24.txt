@@ -1,24 +1,24 @@
  toktop headroom                                          5h  24h  7d  30d  all
 
-  harness     model           output 24h / li state           calibration
-> agy         gemini-4-neon-* 0 no limit      ok              n/a
-              claude-opus-5-5 0 no limit      ok              n/a
-              flash           0 no limit      ok              n/a
-              total           0 no limit
-  claude-code opus            80.0k no limit  ok              n/a
-              sonnet          30.0k no limit  ok              n/a
-              total           110.0k no limit
-  copilot     auto            0 no limit      ok              n/a
-              total           0 no limit
-  opencode    zai-coding-plan 16.0k no limit  exhausted (open n/a
-              total           16.0k no limit
+agy
+  ✖ Gemini 5h      ░░░░░░░░░░░░░░░░░░░░░░    0% left  resets 41m     as of 00:00
+  ● Gemini weekly  ████████████░░░░░░░░░░   55% left  resets 2d0h    as of 00:00
+> gemini-4-neon-*           ● ok
+    ≠ mismatch: quota 0% left, route ok
+  claude-opus-5-5-*         ● ok
+  flash                     ● ok
+    ≠ mismatch: quota 0% left, route ok
+claude-code
+  ● 5h      ██████████████████░░░░░░░░░░░   62% left  resets 2h13m   as of 00:00
+  ▲ weekly  █████░░░░░░░░░░░░░░░░░░░░░░░░   18% left  resets 3d4h    as of 00:00
+  opus                      ● ok
+  sonnet                    ● ok
+copilot
+  quota: not available
+  auto                      ● ok
+opencode
+  ● 5h  ████████████████████████░░░░░░   80% left  resets 1h30m   as of 00:00
+  zai-coding-plan/glm-*     ✖ exhausted (opencode) marked 0m ago, until 2026-11…
+    ≠ mismatch: marked exhausted, quota 80% left
 
-
-
-
-
-
-
-
-limits are per harness: its models share one 24h output-token cap
 j/k select  m mark  1-5 window  h back  ? help  q quit

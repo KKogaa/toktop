@@ -121,12 +121,82 @@ fn collected() -> Vec<CollectedSource> {
     ]
 }
 
+fn hr_window(window: QuotaWindow, left: Option<f64>, resets_in_min: i64) -> WindowQuota {
+    WindowQuota {
+        window,
+        used_pct: left.map(|l| 100.0 - l),
+        resets_at_ms: Some(now() + resets_in_min * 60_000),
+        disabled: false,
+    }
+}
+
+fn hr_snapshot(
+    harness: Harness,
+    group: &str,
+    windows: Vec<WindowQuota>,
+    age_min: i64,
+    stale: bool,
+) -> QuotaSnapshot {
+    QuotaSnapshot {
+        harness,
+        group: group.to_owned(),
+        windows,
+        fetched_at_ms: Some(now() - age_min * 60_000),
+        source: "synthetic".to_owned(),
+        stale,
+        error: stale.then(|| "claude exited with 1".to_owned()),
+    }
+}
+
+/// Synthetic quota: claude-code has room and a low weekly; agy's gemini group is empty while
+/// fleet-route still says ok; opencode has plenty left while fleet-route says exhausted.
+fn hr_quota() -> Vec<QuotaSnapshot> {
+    vec![
+        hr_snapshot(
+            Harness::ClaudeCode,
+            "all",
+            vec![
+                hr_window(QuotaWindow::FiveHour, Some(62.0), 133),
+                hr_window(QuotaWindow::Weekly, Some(18.0), 3 * 1440 + 4 * 60),
+            ],
+            0,
+            false,
+        ),
+        hr_snapshot(
+            Harness::Agy,
+            "Gemini Models",
+            vec![
+                hr_window(QuotaWindow::FiveHour, Some(0.0), 41),
+                hr_window(QuotaWindow::Weekly, Some(55.0), 2 * 1440),
+            ],
+            0,
+            false,
+        ),
+        hr_snapshot(
+            Harness::Opencode,
+            "all",
+            vec![hr_window(QuotaWindow::FiveHour, Some(80.0), 90)],
+            0,
+            false,
+        ),
+    ]
+}
+
 fn app(view: View) -> App {
     App {
         view,
         window: Window::H24,
         collected: Some(collected()),
         ..App::default()
+    }
+}
+
+fn headroom_app() -> App {
+    // Frames show local clock times; pin them so the goldens do not depend on the machine.
+    std::env::set_var("TZ", "UTC");
+    App {
+        quota: hr_quota(),
+        ..app(View::Headroom)
     }
 }
 
@@ -312,7 +382,68 @@ fn t_reaches_the_token_table_and_back() {
 
 #[test]
 fn headroom_golden_frames() {
-    check_all_sizes("headroom", &app(View::Headroom));
+    check_all_sizes("headroom", &headroom_app());
+}
+
+#[test]
+fn headroom_flags_quota_and_fleet_route_mismatches() {
+    let text = frame(&headroom_app(), 100, 40);
+    assert!(
+        text.contains("≠ mismatch: quota 0% left, route ok"),
+        "{text}"
+    );
+    assert!(
+        text.contains("≠ mismatch: marked exhausted, quota 80% left"),
+        "{text}"
+    );
+    // gemini-4-neon-* and flash share the empty gemini group; the claude pool has no quota
+    // snapshot, claude-code is ok with room left.
+    assert_eq!(text.matches('≠').count(), 3, "{text}");
+}
+
+#[test]
+fn headroom_matches_agy_pools_to_vendor_group_names() {
+    let mut a = headroom_app();
+    a.quota = vec![
+        hr_snapshot(
+            Harness::Agy,
+            "Claude and GPT models",
+            vec![hr_window(QuotaWindow::FiveHour, Some(0.0), 41)],
+            0,
+            false,
+        ),
+        hr_snapshot(
+            Harness::Agy,
+            "Gemini Models",
+            vec![hr_window(QuotaWindow::FiveHour, Some(70.0), 41)],
+            0,
+            false,
+        ),
+    ];
+    let text = frame(&a, 100, 40);
+    // Only the claude pool is empty: claude-opus-5-5-* is flagged, the gemini models are not.
+    assert_eq!(text.matches("≠ mismatch").count(), 1, "{text}");
+    let after = text.split("claude-opus-5-5-*").nth(1).unwrap();
+    assert!(
+        after.lines().nth(1).unwrap().contains("≠ mismatch"),
+        "{text}"
+    );
+}
+
+#[test]
+fn headroom_marks_stale_quota_and_does_not_flag_it() {
+    let mut a = headroom_app();
+    a.quota = vec![hr_snapshot(
+        Harness::Agy,
+        "Gemini Models",
+        vec![hr_window(QuotaWindow::FiveHour, Some(0.0), 41)],
+        60,
+        true,
+    )];
+    let text = frame(&a, 100, 40);
+    assert!(text.contains("◌ Gemini 5h"), "{text}");
+    assert!(text.contains("stale: claude exited with 1"), "{text}");
+    assert!(!text.contains("mismatch"), "{text}");
 }
 
 #[test]

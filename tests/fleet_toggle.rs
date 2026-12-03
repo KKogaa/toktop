@@ -59,6 +59,7 @@ fn render_headroom(headroom: &Headroom, state: &headroom::HeadroomState) -> Stri
                 headroom,
                 Window::H5,
                 Some(&[]),
+                &[],
                 state,
                 now(),
             )
