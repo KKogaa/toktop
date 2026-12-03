@@ -18,6 +18,7 @@ pub mod help;
 pub mod overview;
 pub mod projects;
 pub mod refresh;
+pub mod sessions;
 
 pub use refresh::DEFAULT_REFRESH_SECS;
 
@@ -48,6 +49,9 @@ pub enum Action {
     SelectWindow(Window),
     PreviousWindow,
     NextWindow,
+    MoveUp,
+    MoveDown,
+    Select,
 }
 
 /// A group of keys shown as one entry in the header hint (and a future help overlay).
@@ -91,6 +95,23 @@ pub const KEYMAP: &[KeyGroup] = &[
         bindings: &[(KeyCode::Char('p'), Action::ToggleProjects)],
     },
     KeyGroup {
+        label: "j/k",
+        short: "",
+        help: "move selection up / down in projects or sessions (also Up / Down)",
+        bindings: &[
+            (KeyCode::Char('k'), Action::MoveUp),
+            (KeyCode::Up, Action::MoveUp),
+            (KeyCode::Char('j'), Action::MoveDown),
+            (KeyCode::Down, Action::MoveDown),
+        ],
+    },
+    KeyGroup {
+        label: "Enter",
+        short: "",
+        help: "open selected project's sessions or session details",
+        bindings: &[(KeyCode::Enter, Action::Select)],
+    },
+    KeyGroup {
         label: "h",
         short: "headroom",
         help: "toggle the fleet-route headroom view",
@@ -105,7 +126,7 @@ pub const KEYMAP: &[KeyGroup] = &[
     KeyGroup {
         label: "q",
         short: "quit",
-        help: "quit (Esc too, except when the help overlay is open)",
+        help: "quit (Esc backs out of sessions or help first, then quits)",
         bindings: &[
             (KeyCode::Char('q'), Action::Quit),
             (KeyCode::Esc, Action::Quit),
@@ -125,6 +146,7 @@ pub fn action_for(code: KeyCode) -> Option<Action> {
 pub fn key_hint() -> String {
     KEYMAP
         .iter()
+        .filter(|g| !g.short.is_empty())
         .map(|g| format!("{} {}", g.label, g.short))
         .collect::<Vec<_>>()
         .join("  ")
@@ -141,6 +163,8 @@ pub struct App {
     pub stale: HashSet<Harness>,
     /// Help overlay shown on top of the view; the view's own state is untouched.
     pub help_open: bool,
+    /// Selection and session drill-down state for the projects view.
+    pub projects: projects::ProjectsState,
 }
 
 impl Default for App {
@@ -151,6 +175,7 @@ impl Default for App {
             collected: None,
             stale: HashSet::new(),
             help_open: false,
+            projects: projects::ProjectsState::default(),
         }
     }
 }
@@ -165,9 +190,15 @@ pub enum Outcome {
 }
 
 impl App {
-    /// Route a key press. While the help overlay is open, `?` and Esc close it and only
-    /// quit (`q`) is otherwise honoured, so the view underneath cannot change.
+    /// Route a key press using the current wall-clock time.
     pub fn handle_key(&mut self, code: KeyCode) -> Outcome {
+        self.handle_key_at(code, now_ms())
+    }
+
+    /// Route a key press relative to `now` (epoch ms). While the help overlay is open,
+    /// `?` and Esc close it and only quit (`q`) is otherwise honoured. Inside a project's
+    /// sessions drill-down, Esc steps back to the previous level instead of quitting.
+    pub fn handle_key_at(&mut self, code: KeyCode, now: i64) -> Outcome {
         let action = action_for(code);
         if self.help_open {
             return match (code, action) {
@@ -179,10 +210,17 @@ impl App {
                 _ => Outcome::Continue,
             };
         }
-        action.map_or(Outcome::Continue, |a| self.apply(a))
+        if code == KeyCode::Esc && self.view == View::Projects && self.projects.go_back() {
+            return Outcome::Continue;
+        }
+        action.map_or(Outcome::Continue, |a| self.apply_at(a, now))
     }
 
     pub fn apply(&mut self, action: Action) -> Outcome {
+        self.apply_at(action, now_ms())
+    }
+
+    pub fn apply_at(&mut self, action: Action, now: i64) -> Outcome {
         let window = match action {
             Action::Quit => return Outcome::Quit,
             Action::ToggleHeadroom => {
@@ -203,11 +241,38 @@ impl App {
                 self.help_open = !self.help_open;
                 return Outcome::Continue;
             }
+            Action::MoveUp => {
+                if self.view == View::Projects {
+                    if let Some(collected) = self.collected.as_deref() {
+                        self.projects.move_up(collected, self.window, now);
+                    }
+                }
+                return Outcome::Continue;
+            }
+            Action::MoveDown => {
+                if self.view == View::Projects {
+                    if let Some(collected) = self.collected.as_deref() {
+                        self.projects.move_down(collected, self.window, now);
+                    }
+                }
+                return Outcome::Continue;
+            }
+            Action::Select => {
+                if self.view == View::Projects {
+                    if let Some(collected) = self.collected.as_deref() {
+                        self.projects.select(collected, self.window, now);
+                    }
+                }
+                return Outcome::Continue;
+            }
             Action::SelectWindow(window) => window,
             Action::PreviousWindow => step_window(self.window, Window::ALL.len() - 1),
             Action::NextWindow => step_window(self.window, 1),
         };
         self.window = window;
+        if let Some(drilldown) = &mut self.projects.drilldown {
+            drilldown.detail_session = None;
+        }
         Outcome::Refresh
     }
 
@@ -283,11 +348,12 @@ fn draw_view(
                 now,
             );
         }
-        View::Projects => projects::render(
+        View::Projects => projects::render_state(
             frame,
             area,
             app.window,
             app.collected.as_deref(),
+            &app.projects,
             roots,
             now,
         ),
@@ -345,7 +411,7 @@ fn event_loop(
         }
         match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
-                match app.handle_key(key.code) {
+                match app.handle_key_at(key.code, now_ms()) {
                     Outcome::Quit => return Ok(()),
                     Outcome::Refresh => collector.start(),
                     Outcome::Continue => {}

@@ -464,8 +464,22 @@ pub struct SessionUsage {
     pub cost_usd: Option<f64>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub unpriced_models: BTreeSet<String>,
+    /// Models used in this session, sorted by total tokens descending (tie-broken by name).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    /// Timestamp of the earliest event in the session, as reported by the harness.
+    pub start_time: String,
     /// Timestamp of the newest event in the session, as reported by the harness.
     pub last_activity: String,
+}
+
+#[derive(Default)]
+struct SessionAcc {
+    models: BTreeMap<String, UsageTotals>,
+    first: String,
+    first_ms: Option<i64>,
+    last: String,
+    last_ms: i64,
 }
 
 /// Aggregate events by session using `prices`, optionally only those of `project`
@@ -477,7 +491,7 @@ pub fn usage_by_session_with_prices<'a>(
     prices: &Prices,
 ) -> Vec<SessionUsage> {
     type Key = (String, String, usize);
-    let mut grouped: BTreeMap<Key, (BTreeMap<String, UsageTotals>, String, i64)> = BTreeMap::new();
+    let mut grouped: BTreeMap<Key, SessionAcc> = BTreeMap::new();
     for event in events {
         let event_project = project_name(event);
         if project.is_some_and(|wanted| wanted != event_project) {
@@ -488,29 +502,49 @@ pub fn usage_by_session_with_prices<'a>(
             event.session.clone(),
             harness_slot(event.harness),
         );
-        let (models, last, last_ms) = grouped
-            .entry(key)
-            .or_insert_with(|| (BTreeMap::new(), String::new(), i64::MIN));
-        models
+        let acc = grouped.entry(key).or_insert_with(|| SessionAcc {
+            last_ms: i64::MIN,
+            ..SessionAcc::default()
+        });
+        acc.models
             .entry(event.model.clone())
             .or_default()
             .add_event(event);
-        let ms = parse_timestamp_ms(&event.timestamp).unwrap_or(i64::MIN + 1);
-        if ms >= *last_ms {
-            *last_ms = ms;
-            last.clone_from(&event.timestamp);
+        match parse_timestamp_ms(&event.timestamp) {
+            Some(ms) => {
+                if acc.first_ms.map_or(true, |cur| ms < cur) {
+                    acc.first_ms = Some(ms);
+                    acc.first.clone_from(&event.timestamp);
+                }
+                if ms >= acc.last_ms {
+                    acc.last_ms = ms;
+                    acc.last.clone_from(&event.timestamp);
+                }
+            }
+            None => {
+                if acc.first.is_empty() && !event.timestamp.is_empty() {
+                    acc.first.clone_from(&event.timestamp);
+                }
+                let fallback = i64::MIN + 1;
+                if fallback >= acc.last_ms {
+                    acc.last_ms = fallback;
+                    acc.last.clone_from(&event.timestamp);
+                }
+            }
         }
     }
 
     let mut sessions: Vec<SessionUsage> = grouped
         .into_iter()
-        .map(|((project, session, slot), (models, last_activity, _))| {
+        .map(|((project, session, slot), acc)| {
             let mut totals = UsageTotals::default();
             let mut usd = 0.0;
             let mut has_priced = false;
             let mut unpriced_models = BTreeSet::new();
-            for (model, model_totals) in models {
+            let mut model_totals_list: Vec<(String, u64)> = Vec::with_capacity(acc.models.len());
+            for (model, model_totals) in acc.models {
                 totals.add_totals(&model_totals);
+                model_totals_list.push((model.clone(), model_totals.total()));
                 match prices.price(&model) {
                     Some(price) => {
                         usd += price.cost_usd(&model_totals);
@@ -521,6 +555,8 @@ pub fn usage_by_session_with_prices<'a>(
                     }
                 }
             }
+            model_totals_list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let models = model_totals_list.into_iter().map(|(m, _)| m).collect();
             SessionUsage {
                 project,
                 session,
@@ -528,7 +564,9 @@ pub fn usage_by_session_with_prices<'a>(
                 totals,
                 cost_usd: has_priced.then_some(usd),
                 unpriced_models,
-                last_activity,
+                models,
+                start_time: acc.first,
+                last_activity: acc.last,
             }
         })
         .collect();
