@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 clap = { version = "=4.5.22", features = ["derive"] }
 crossterm = "0.28"
 ratatui = "0.29"

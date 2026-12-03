@@ -1,0 +1,26 @@
+{
+ "cachedUsageUtilization": {
+  "fetchedAtMs": 1796126400000,
+  "utilization": {
+   "five_hour": null,
+   "seven_day": {
+    "utilization": null,
+    "resets_at": null
+   },
+   "limits": [
+    {
+     "kind": "session",
+     "percent": 61.0,
+     "resets_at": "2026-12-01T14:00:00Z"
+    },
+    {
+     "kind": "weekly_scoped",
+     "percent": 99
+    }
+   ]
+  }
+ },
+ "oauthAccount": {
+  "accessToken": "SECRET-SENTINEL"
+ }
+}
