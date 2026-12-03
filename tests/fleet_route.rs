@@ -237,38 +237,137 @@ fn limit_threshold_skips_harness_and_falls_back() {
     );
 }
 
+fn render_state_buffer(
+    preview: &RoutePreview,
+    state: &toktop::tui::route::RouteState,
+    width: u16,
+    height: u16,
+) -> ratatui::buffer::Buffer {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| {
+            route::render_state(
+                frame,
+                frame.area(),
+                preview,
+                toktop::usage::Window::H24,
+                state,
+            )
+        })
+        .unwrap();
+    terminal.backend().buffer().clone()
+}
+
 #[test]
-fn route_view_renders_picked_and_fallback_chain() {
+fn route_list_shows_each_pick_and_folds_fallbacks_into_a_count() {
     let (_home, paths) = setup();
     write_state(&paths.state, r#"{"marks": {}}"#);
     let preview = RoutePreview::load(&paths, None, now());
-    let buf = render_buffer(&preview, 220, 14);
-    let lines = buffer_lines(&buf);
+    for width in [60, 80] {
+        let lines = buffer_lines(&render_buffer(&preview, width, 14));
+        for (role, pick, more) in [
+            ("plan", "agy gemini-4-neon-high", "+4 more"),
+            ("implement", "agy gemini-4-neon-medium", "+5 more"),
+            ("review", "agy gemini-4-neon-high", "+4 more"),
+            ("scout", "agy gemini-4-neon-low", "+4 more"),
+        ] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l.contains(role) && l.contains(pick) && l.contains(more)),
+                "{width}: {role}\n{lines:#?}"
+            );
+        }
+        assert!(!lines.iter().any(|l| l.contains("->")), "no inline chain");
+    }
+}
 
-    let plan_line = lines.iter().find(|l| l.contains("plan")).unwrap();
-    assert!(plan_line.contains("agy gemini-4-neon-high"), "{plan_line}");
-    assert!(
-        plan_line.contains("claude-code opus (high) -> agy claude-opus-5-5-high"),
-        "{plan_line}"
+#[test]
+fn route_chain_lists_every_candidate_and_skip_reason_and_styles_exhausted() {
+    let (_home, paths) = setup();
+    write_state(
+        &paths.state,
+        r#"{"marks": {"agy:gemini": {"until": "2026-12-01T16:00:00Z", "at": "2026-12-01T11:30:00Z"}}}"#,
     );
+    let preview = RoutePreview::load(&paths, None, now());
+    let mut state = toktop::tui::route::RouteState::default();
+    render_state_buffer(&preview, &state, 80, 24);
+    state.select();
+    let buf = render_state_buffer(&preview, &state, 80, 24);
+    let lines = buffer_lines(&buf);
+    let joined = lines.join("\n");
+    for expected in [
+        "route: plan",
+        "gemini pool exhausted until 2026-12-01T16:00:00Z",
+        "claude-code opus (high)  picked",
+        "agy claude-opus-5-5-high",
+        "copilot auto  fallback",
+        "opencode zai-coding-plan/glm-5.3",
+    ] {
+        assert!(joined.contains(expected), "{expected}\n{joined}");
+    }
+    let (row, line) = lines
+        .iter()
+        .enumerate()
+        .find(|(_, l)| l.contains("agy gemini-4-neon-high"))
+        .unwrap();
+    assert!(line.starts_with("✖ "), "{line}");
+    let cell = &buf[(0, row as u16)];
+    assert_eq!(cell.fg, Color::Red);
+    assert!(cell.modifier.contains(Modifier::BOLD));
+}
+
+#[test]
+fn route_keys_select_open_scroll_and_back_out() {
+    let (home, paths) = setup();
+    write_state(&paths.state, r#"{"marks": {}}"#);
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let draw = |app: &App, w: u16, h: u16| {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal
+            .draw(|frame| tui::draw(frame, app, &roots, &paths, now()))
+            .unwrap();
+        buffer_lines(terminal.backend().buffer()).join("\n")
+    };
+    let mut app = App {
+        view: View::Route,
+        ..App::default()
+    };
+    draw(&app, 60, 10);
+    app.handle_key_at(KeyCode::Char('j'), now());
+    app.handle_key_at(KeyCode::Char('j'), now());
+    assert_eq!(app.route.selected, 2);
+    for _ in 0..10 {
+        app.handle_key_at(KeyCode::Down, now());
+    }
+    assert_eq!(app.route.selected, 3, "stops at the last role");
+    app.handle_key_at(KeyCode::Enter, now());
+    assert!(app.route.open);
+    let screen = draw(&app, 60, 10);
+    assert!(screen.contains("route: scout"), "{screen}");
+
+    // The 10-row minimum cannot show the whole chain: scrolling reveals the rest.
     assert!(
-        lines
-            .iter()
-            .any(|l| l.contains("implement") && l.contains("agy gemini-4-neon-medium")),
-        "{lines:#?}"
+        !screen.contains("opencode zai-coding-plan/glm-5.3-flash"),
+        "{screen}"
     );
+    for _ in 0..10 {
+        app.handle_key_at(KeyCode::Char('j'), now());
+    }
+    let scrolled = draw(&app, 60, 10);
     assert!(
-        lines
-            .iter()
-            .any(|l| l.contains("review") && l.contains("agy gemini-4-neon-high")),
-        "{lines:#?}"
+        scrolled.contains("opencode zai-coding-plan/glm-5.3-flash"),
+        "{scrolled}"
     );
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.contains("scout") && l.contains("agy gemini-4-neon-low")),
-        "{lines:#?}"
-    );
+    app.handle_key_at(KeyCode::Char('k'), now());
+    assert_eq!(app.route.selected, 3, "j/k scroll while the chain is open");
+
+    assert_eq!(app.handle_key_at(KeyCode::Esc, now()), Outcome::Continue);
+    assert!(!app.route.open);
+    assert_eq!(app.view, View::Route);
+    assert_eq!(app.handle_key_at(KeyCode::Esc, now()), Outcome::Quit);
 }
 
 #[test]

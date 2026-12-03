@@ -1,0 +1,24 @@
+ toktop route: plan                                       5h  24h  7d  30d  all
+
+plan
+agents: product-owner, tech-lead
+
+✖ agy gemini-4-neon-high  gemini pool exhausted until 2026-01-20T05:00:00Z
+✖ claude-code opus (high)  exhausted, reset time unknown
+● agy claude-opus-5-5-high  picked
+· copilot auto  fallback
+✖ opencode zai-coding-plan/glm-5.3  exhausted until 2026-01-20T02:00:00Z
+- agy private-model-x  not allowed
+
+
+
+
+
+
+
+
+
+
+
+
+Esc list  j/k scroll  1-5 window  ? help  q quit

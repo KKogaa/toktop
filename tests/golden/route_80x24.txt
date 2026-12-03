@@ -1,10 +1,9 @@
  toktop route                                             5h  24h  7d  30d  all
 
-role         picked                             fallback chain      skipped
-plan         agy gemini-4-neon-high             claude-code opus (h -
-implement    agy gemini-4-neon-medium           claude-code sonnet  -
-review       agy gemini-4-neon-high             claude-code opus (h -
-scout        agy gemini-4-neon-low              claude-code sonnet  -
+▶ plan      ● agy gemini-4-neon-high  +4 more
+  implement ● agy gemini-4-neon-medium  +5 more
+  review    ● agy gemini-4-neon-high  +4 more
+  scout     ● agy gemini-4-neon-low  +4 more
 
 
 
@@ -20,5 +19,6 @@ scout        agy gemini-4-neon-low              claude-code sonnet  -
 
 
 
-reloads fleet-route state on every refresh; press r to return
-1-5 window  r back  h headroom  p projects  ? help  q quit
+
+
+j/k select  Enter chain  1-5 window  r back  h headroom  ? help  q quit

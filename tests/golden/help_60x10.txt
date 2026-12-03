@@ -3,8 +3,8 @@
 │[ ]    previous / next window (also Left / Right)         │
 │p      toggle the usage per project view                  │
 │w      projects: show worktrees as separate rows or rolled│
-│j/k    move selection up / down in projects, sessions or h│
-│Enter  open selected project's sessions or session details│
+│j/k    move up / down in projects, sessions, headroom or r│
+│Enter  open sessions, session details or a role's route ch│
 │t      toggle the per-model token table                   │
 │h      toggle the fleet-route headroom view               │
 └──────────────────────────────────────────────────────────┘

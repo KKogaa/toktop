@@ -124,7 +124,7 @@ pub const KEYMAP: &[KeyGroup] = &[
     KeyGroup {
         label: "j/k",
         short: "",
-        help: "move selection up / down in projects, sessions or headroom (also Up / Down)",
+        help: "move up / down in projects, sessions, headroom or route (also Up / Down)",
         rank: 2,
         bindings: &[
             (KeyCode::Char('k'), Action::MoveUp),
@@ -136,7 +136,7 @@ pub const KEYMAP: &[KeyGroup] = &[
     KeyGroup {
         label: "Enter",
         short: "",
-        help: "open selected project's sessions or session details",
+        help: "open sessions, session details or a role's route chain",
         rank: 2,
         bindings: &[(KeyCode::Enter, Action::Select)],
     },
@@ -238,6 +238,8 @@ pub struct App {
     pub headroom: headroom::HeadroomState,
     /// 0%-left suggestion on the home view and its confirmation flow.
     pub exhausted: exhausted::ExhaustedState,
+    /// Selection and open chain for the route view.
+    pub route: route::RouteState,
 }
 
 impl Default for App {
@@ -254,6 +256,7 @@ impl Default for App {
             projects: projects::ProjectsState::default(),
             headroom: headroom::HeadroomState::default(),
             exhausted: exhausted::ExhaustedState::default(),
+            route: route::RouteState::default(),
         }
     }
 }
@@ -332,6 +335,9 @@ impl App {
         if code == KeyCode::Esc && self.view == View::Projects && self.projects.go_back() {
             return Outcome::Continue;
         }
+        if code == KeyCode::Esc && self.view == View::Route && self.route.go_back() {
+            return Outcome::Continue;
+        }
         if self.view == View::Headroom {
             match action {
                 Some(Action::MoveUp) => {
@@ -396,6 +402,7 @@ impl App {
                 return Outcome::Continue;
             }
             Action::ToggleRoute => {
+                self.route.reset();
                 self.view = if self.view == View::Route {
                     View::Home
                 } else {
@@ -408,6 +415,9 @@ impl App {
                 return Outcome::Continue;
             }
             Action::MoveUp => {
+                if self.view == View::Route {
+                    self.route.move_up();
+                }
                 if self.view == View::Projects {
                     if let Some(collected) = self.collected.as_deref() {
                         self.projects.move_up(collected, self.window, now);
@@ -416,6 +426,9 @@ impl App {
                 return Outcome::Continue;
             }
             Action::MoveDown => {
+                if self.view == View::Route {
+                    self.route.move_down();
+                }
                 if self.view == View::Projects {
                     if let Some(collected) = self.collected.as_deref() {
                         self.projects.move_down(collected, self.window, now);
@@ -424,6 +437,9 @@ impl App {
                 return Outcome::Continue;
             }
             Action::Select => {
+                if self.view == View::Route {
+                    self.route.select();
+                }
                 if self.view == View::Projects {
                     if let Some(collected) = self.collected.as_deref() {
                         self.projects.select(collected, self.window, now);
@@ -535,7 +551,7 @@ fn draw_view(
         View::Route => {
             // Re-read on every redraw so a fleet-route change shows on the next refresh.
             let preview = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
-            route::render(frame, area, &preview, app.window);
+            route::render_state(frame, area, &preview, app.window, &app.route);
         }
     }
 }

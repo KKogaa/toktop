@@ -1,0 +1,10 @@
+ toktop route                         5h  24h  7d  30d  all
+
+▶ plan      ● agy claude-opus-5-5-high  +3 more
+  implement ● agy claude-opus-5-5-medium  +2 more
+  review    ● agy claude-opus-5-5-high  +2 more
+  scout     ● agy claude-opus-5-5-low  +2 more
+  ops       ✖ no eligible model  1 skipped
+
+
+j/k select  Enter chain  1-5 window  r back  ? help  q quit
