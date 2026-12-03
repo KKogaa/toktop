@@ -1,7 +1,7 @@
 //! Terminal dashboard: one file per view. `mod.rs` owns the key map, the loop and the
 //! minimum-size check shared by every view.
 
-use std::thread::{self, JoinHandle};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
@@ -10,19 +10,20 @@ use ratatui::prelude::*;
 use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::fleet::{FleetPaths, Headroom};
-use crate::sources::{self, CollectedSource, Roots};
+use crate::sources::{CollectedSource, Harness, Roots};
 use crate::usage::{now_ms, Window};
 
 pub mod headroom;
 pub mod overview;
 pub mod projects;
+pub mod refresh;
+
+pub use refresh::DEFAULT_REFRESH_SECS;
 
 /// Smallest terminal that fits the overview table and its header without clipping columns.
 pub const MIN_WIDTH: u16 = 72;
 pub const MIN_HEIGHT: u16 = 10;
 
-/// Logs are re-parsed on every collection (no cache yet), so refresh slowly.
-const REFRESH_EVERY: Duration = Duration::from_secs(60);
 /// Redraw at least this often so the headroom view picks up fleet-route changes.
 const REDRAW_EVERY: Duration = Duration::from_secs(2);
 const POLL_EVERY: Duration = Duration::from_millis(200);
@@ -128,6 +129,8 @@ pub struct App {
     pub window: Window,
     /// `None` until the first collection finishes.
     pub collected: Option<Vec<CollectedSource>>,
+    /// Harnesses whose latest refresh failed; their last good snapshot is kept.
+    pub stale: HashSet<Harness>,
 }
 
 impl Default for App {
@@ -136,6 +139,7 @@ impl Default for App {
             view: View::default(),
             window: Window::H24,
             collected: None,
+            stale: HashSet::new(),
         }
     }
 }
@@ -173,6 +177,10 @@ impl App {
         };
         self.window = window;
         Outcome::Refresh
+    }
+
+    pub fn apply_refresh(&mut self, results: Vec<refresh::HarnessRefresh>) {
+        refresh::apply_refresh(&mut self.collected, &mut self.stale, results);
     }
 }
 
@@ -213,6 +221,7 @@ pub fn draw(frame: &mut Frame, app: &App, roots: &Roots, fleet_paths: &FleetPath
             area,
             app.window,
             app.collected.as_deref(),
+            &app.stale,
             roots,
             now,
         ),
@@ -254,59 +263,29 @@ fn render_resize_hint(frame: &mut Frame, area: Rect) {
     );
 }
 
-pub fn run(roots: &Roots) -> anyhow::Result<()> {
+pub fn run(roots: &Roots, interval: Duration) -> anyhow::Result<()> {
     let mut terminal = ratatui::init();
-    let result = event_loop(&mut terminal, roots);
+    let result = event_loop(&mut terminal, roots, interval);
     ratatui::restore();
     result
 }
 
-/// Runs `sources::collect` off the UI thread, one collection at a time.
-struct Collector {
-    roots: Roots,
-    running: Option<JoinHandle<Vec<CollectedSource>>>,
-    started: Option<Instant>,
-}
-
-impl Collector {
-    fn start(&mut self) {
-        if self.running.is_some() {
-            return;
-        }
-        let roots = self.roots.clone();
-        self.running = Some(thread::spawn(move || sources::collect(&roots)));
-        self.started = Some(Instant::now());
-    }
-
-    fn start_if_stale(&mut self) {
-        if self.started.map_or(true, |t| t.elapsed() >= REFRESH_EVERY) {
-            self.start();
-        }
-    }
-
-    /// The finished collection, if any. A panicked collection keeps the previous data.
-    fn finished(&mut self) -> Option<Vec<CollectedSource>> {
-        if !self.running.as_ref()?.is_finished() {
-            return None;
-        }
-        self.running.take()?.join().ok()
-    }
-}
-
-fn event_loop(terminal: &mut ratatui::DefaultTerminal, roots: &Roots) -> anyhow::Result<()> {
+fn event_loop(
+    terminal: &mut ratatui::DefaultTerminal,
+    roots: &Roots,
+    interval: Duration,
+) -> anyhow::Result<()> {
     let fleet_paths = FleetPaths::from_env(roots);
     let mut app = App::default();
-    let mut collector = Collector {
-        roots: roots.clone(),
-        running: None,
-        started: None,
-    };
+    let mut collector = refresh::Collector::new(roots.clone(), interval);
+    let poll_every = POLL_EVERY.min(interval);
     let mut last_draw: Option<Instant> = None;
     let mut dirty = true;
     loop {
-        collector.start_if_stale();
-        if let Some(collected) = collector.finished() {
-            app.collected = Some(collected);
+        let now_instant = Instant::now();
+        collector.start_if_due(now_instant);
+        if let Some(results) = collector.poll_finished(now_instant) {
+            app.apply_refresh(results);
             dirty = true;
         }
         if dirty || last_draw.map_or(true, |t| t.elapsed() >= REDRAW_EVERY) {
@@ -315,7 +294,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, roots: &Roots) -> anyhow:
             last_draw = Some(Instant::now());
             dirty = false;
         }
-        if !event::poll(POLL_EVERY)? {
+        if !event::poll(poll_every)? {
             continue;
         }
         match event::read()? {

@@ -1,5 +1,6 @@
 //! Overview: tokens by harness and model for the selected window.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use ratatui::prelude::*;
@@ -108,11 +109,21 @@ pub fn render(
     area: Rect,
     window: Window,
     collected: Option<&[CollectedSource]>,
+    stale: &HashSet<Harness>,
     roots: &Roots,
     now_ms: i64,
 ) {
     let pricing_path = config_path(roots);
-    render_with_pricing(frame, area, window, collected, roots, &pricing_path, now_ms);
+    render_inner(
+        frame,
+        area,
+        window,
+        collected,
+        stale,
+        roots,
+        &pricing_path,
+        now_ms,
+    );
 }
 
 /// [`render`] with an explicit `pricing.toml` path instead of one resolved from the environment.
@@ -121,6 +132,30 @@ pub fn render_with_pricing(
     area: Rect,
     window: Window,
     collected: Option<&[CollectedSource]>,
+    roots: &Roots,
+    pricing_path: &Path,
+    now_ms: i64,
+) {
+    let stale = HashSet::new();
+    render_inner(
+        frame,
+        area,
+        window,
+        collected,
+        &stale,
+        roots,
+        pricing_path,
+        now_ms,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_inner(
+    frame: &mut Frame,
+    area: Rect,
+    window: Window,
+    collected: Option<&[CollectedSource]>,
+    stale: &HashSet<Harness>,
     roots: &Roots,
     pricing_path: &Path,
     now_ms: i64,
@@ -158,11 +193,25 @@ pub fn render_with_pricing(
         Some(collected) if has_no_data(collected) => {
             let text: Vec<Line> = empty_state(collected, roots)
                 .into_iter()
-                .map(Line::from)
+                .map(|line| {
+                    let is_stale_header = stale
+                        .iter()
+                        .any(|h| line.starts_with(&format!("{}: ", h.name())));
+                    if is_stale_header {
+                        Line::from(vec![
+                            Span::from(line),
+                            Span::from(" [stale]").yellow().bold(),
+                        ])
+                    } else {
+                        Line::from(line)
+                    }
+                })
                 .collect();
             frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), body_area);
         }
-        Some(collected) => frame.render_widget(table(&rows(collected, window, now_ms)), body_area),
+        Some(collected) => {
+            frame.render_widget(table(&rows(collected, window, now_ms), stale), body_area)
+        }
     }
 }
 
@@ -179,7 +228,7 @@ fn window_tabs(selected: Window) -> Line<'static> {
     Line::from(spans)
 }
 
-fn table(rows: &[OverviewRow]) -> Table<'static> {
+fn table(rows: &[OverviewRow], stale: &HashSet<Harness>) -> Table<'static> {
     let mut previous: Option<Harness> = None;
     let lines = rows.iter().map(|row| {
         let harness = match row {
@@ -193,17 +242,34 @@ fn table(rows: &[OverviewRow]) -> Table<'static> {
             harness.name()
         };
         previous = Some(harness);
+        let is_stale = stale.contains(&harness);
         match row {
             OverviewRow::Model { model, totals, .. } => {
                 Row::new(token_cells(label, model.clone(), totals))
             }
             OverviewRow::Total { totals, .. } => {
-                Row::new(token_cells(label, "total".to_owned(), totals)).bold()
+                if is_stale {
+                    let mut cells = token_cells(label, String::new(), totals);
+                    cells[1] = Cell::from(Line::from(vec![
+                        Span::from("total "),
+                        Span::from("[stale]").yellow(),
+                    ]));
+                    Row::new(cells).bold()
+                } else {
+                    Row::new(token_cells(label, "total".to_owned(), totals)).bold()
+                }
             }
-            OverviewRow::Status { note, .. } => Row::new(vec![
-                Cell::from(label),
-                Cell::from(Span::from(note.clone()).dark_gray()),
-            ]),
+            OverviewRow::Status { note, .. } => {
+                let status_cell = if is_stale {
+                    Cell::from(Line::from(vec![
+                        Span::from("[stale] ").yellow().bold(),
+                        Span::from(note.clone()).dark_gray(),
+                    ]))
+                } else {
+                    Cell::from(Span::from(note.clone()).dark_gray())
+                };
+                Row::new(vec![Cell::from(label), status_cell])
+            }
         }
     });
     let numeric = |s: &'static str| Cell::from(Line::from(s).right_aligned());
