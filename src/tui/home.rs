@@ -6,6 +6,7 @@ use ratatui::prelude::*;
 use ratatui::widgets::{Paragraph, Wrap};
 
 use super::chrome::{self, Key};
+use super::exhausted::ExhaustedState;
 use super::overview;
 use super::theme::{self, Tone};
 use super::widgets::{gauge_line, GaugeRow};
@@ -30,6 +31,8 @@ pub struct HomeInput<'a> {
     pub now_ms: i64,
     /// Offset of the local time zone from UTC, for `as of HH:MM`.
     pub utc_offset_secs: i32,
+    /// 0%-left suggestion, its confirmation prompt and the last `fleet-route mark` result.
+    pub exhausted: &'a ExhaustedState,
 }
 
 /// Footer keys; the least useful go first when the terminal narrows.
@@ -339,6 +342,13 @@ pub fn body_lines(input: &HomeInput, width: u16, height: u16) -> Vec<Line<'stati
             "no quota yet; run without --offline and log in to claude / agy",
         ));
     }
+    let mark_line = input.exhausted.line(width);
+    let mark_after = input.exhausted.suggestion.as_ref().map_or(rows.len(), |s| {
+        input.quota[..=s.snapshot]
+            .iter()
+            .map(|q| q.windows.len())
+            .sum()
+    });
     for (i, row) in rows.iter().enumerate() {
         lines.push(gauge_line(
             &GaugeRow {
@@ -358,6 +368,12 @@ pub fn body_lines(input: &HomeInput, width: u16, height: u16) -> Vec<Line<'stati
                 theme::style(Tone::Stale),
             )));
         }
+        if i + 1 == mark_after {
+            lines.extend(mark_line.clone());
+        }
+    }
+    if rows.is_empty() {
+        lines.extend(mark_line);
     }
 
     let mut sections: Vec<Vec<Line<'static>>> = Vec::new();
@@ -439,7 +455,14 @@ pub fn render(frame: &mut Frame, area: Rect, input: &HomeInput) {
     } else {
         "home"
     };
-    let body = chrome::frame(frame, area, title, input.window, &keys());
+    let normal = keys();
+    let body = chrome::frame(
+        frame,
+        area,
+        title,
+        input.window,
+        input.exhausted.keys(&normal),
+    );
     let lines = body_lines(input, body.width, body.height);
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
 }

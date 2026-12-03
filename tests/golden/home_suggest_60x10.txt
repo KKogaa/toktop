@@ -1,0 +1,10 @@
+ toktop home                          5h  24h  7d  30d  all
+
+● claude 5h      ███████████░░░░░░   62% left  resets 41m
+✖ agy gemini 5h  ░░░░░░░░░░░░░░░░░    0% left  resets 41m
+  ▲ quota 0% - press m to mark exhausted
+● agy claude 5h  ████████████████░   95% left  resets 41m
+
+24h   no usage in this window
+route n/a (no fleet-models.json)
+1-5 window  p projects  t tokens  ? help  q quit

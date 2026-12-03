@@ -11,7 +11,7 @@ agy
 │Enter  open selected project's sessions or session details│
 │t      toggle the per-model token table                   │
 │h      toggle the fleet-route headroom view               │
-│m      toggle selected model exhausted / ok in headroom   │
+│m      mark exhausted: home suggestion or headroom row    │
 │r      toggle the fleet-route preview view                │
 │?      show or hide this key list (Esc closes it too)     │
 │q      quit (Esc backs out of sessions or help first, then│
