@@ -1,0 +1,24 @@
+ toktop overview                      5h  24h  7d  30d  all
+
+harness     model           input   output cache rd cache wr
+claude-code claude-opus-    40.0k    80.0k   120.0k   160.0k
+            claude-sonne    15.0k    30.0k    45.0k    60.0k
+┌ keys ────────────────────────────────────────────────────┐
+│1-5    show 5h, 24h, 7d, 30d or all-time usage            │
+│[ ]    previous / next window (also Left / Right)         │
+│p      toggle the usage per project view                  │
+│j/k    move selection up / down in projects, sessions or h│
+│Enter  open selected project's sessions or session details│
+│h      toggle the fleet-route headroom view               │
+│m      toggle selected model exhausted / ok in headroom   │
+│r      toggle the fleet-route preview view                │
+│?      show or hide this key list (Esc closes it too)     │
+│q      quit (Esc backs out of sessions or help first, then│
+│                                                          │
+│Esc or ? closes this help                                 │
+└──────────────────────────────────────────────────────────┘
+
+
+
+
+1-5 window  p projects  h headroom  r route  ? help  q quit

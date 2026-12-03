@@ -72,7 +72,7 @@ fn write_state(path: &Path, json: &str) {
 fn render_buffer(preview: &RoutePreview, width: u16, height: u16) -> ratatui::buffer::Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
-        .draw(|frame| route::render(frame, frame.area(), preview))
+        .draw(|frame| route::render(frame, frame.area(), preview, toktop::usage::Window::H24))
         .unwrap();
     terminal.backend().buffer().clone()
 }

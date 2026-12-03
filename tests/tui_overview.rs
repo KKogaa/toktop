@@ -322,11 +322,12 @@ fn small_terminal_shows_only_the_resize_hint() {
     let small = screen(tui::MIN_WIDTH - 1, 20, &app, &roots);
     assert!(small.contains("terminal too small"), "{small}");
     assert!(
-        small.contains(&format!("{}x20", tui::MIN_WIDTH - 1)),
-        "{small}"
-    );
-    assert!(
-        small.contains(&format!("need {}x{}", tui::MIN_WIDTH, tui::MIN_HEIGHT)),
+        small.contains(&format!(
+            "need {}x{}, have {}x20",
+            tui::MIN_WIDTH,
+            tui::MIN_HEIGHT,
+            tui::MIN_WIDTH - 1
+        )),
         "{small}"
     );
     assert!(!small.contains("claude-code"), "table drawn:\n{small}");
@@ -337,7 +338,7 @@ fn small_terminal_shows_only_the_resize_hint() {
 
     let fits = screen(tui::MIN_WIDTH, tui::MIN_HEIGHT, &app, &roots);
     assert!(!fits.contains("terminal too small"), "{fits}");
-    assert!(fits.contains("claude-opus-4"), "{fits}");
+    assert!(fits.contains("claude-opus"), "{fits}");
     assert!(fits.contains("cache wr"), "last column clipped:\n{fits}");
 }
 

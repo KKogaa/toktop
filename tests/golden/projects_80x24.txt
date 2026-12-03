@@ -1,0 +1,24 @@
+ toktop projects                                          5h  24h  7d  30d  all
+
+  project                         tokens harnesses                     est. cost
+> /work/big                       580.0k claude-code 500.0k, opencode     $3.07*
+  /work/solo                       50.0k claude-code 50.0k                 $0.24
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+est. cost from prices; n/a = unpriced; * excludes unpriced
+j/k select  Enter sessions  1-5 window  p back  ? help  q quit

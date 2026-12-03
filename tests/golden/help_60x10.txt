@@ -1,0 +1,10 @@
+┌ keys ────────────────────────────────────────────────────┐
+│1-5    show 5h, 24h, 7d, 30d or all-time usage            │
+│[ ]    previous / next window (also Left / Right)         │
+│p      toggle the usage per project view                  │
+│j/k    move selection up / down in projects, sessions or h│
+│Enter  open selected project's sessions or session details│
+│h      toggle the fleet-route headroom view               │
+│m      toggle selected model exhausted / ok in headroom   │
+│r      toggle the fleet-route preview view                │
+└──────────────────────────────────────────────────────────┘
