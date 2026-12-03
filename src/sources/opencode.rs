@@ -30,6 +30,23 @@ pub fn roots(home: &Path) -> Vec<PathBuf> {
     vec![base.join(DB_FILENAME), base.join("storage").join("message")]
 }
 
+/// `opencode.db` under `home`.
+pub fn db_path(home: &Path) -> PathBuf {
+    home.join(".local")
+        .join("share")
+        .join("opencode")
+        .join(DB_FILENAME)
+}
+
+/// Open `db_path` strictly read-only, with a busy timeout and `query_only`.
+pub(crate) fn open_read_only(db_path: &Path) -> rusqlite::Result<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(db_path, flags)?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    conn.execute_batch("PRAGMA query_only = ON;")?;
+    Ok(conn)
+}
+
 /// Events collected from OpenCode storage, read warnings, and any schema error hint.
 #[derive(Debug, Default)]
 pub struct OpencodeUsage {

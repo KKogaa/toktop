@@ -100,6 +100,21 @@ fn pct(value: Option<f64>) -> String {
     value.map_or_else(|| "?".to_owned(), |v| format!("{v:.0}%"))
 }
 
+/// OpenCode has no percentage: a window is either exhausted until a time or has no data.
+fn rate_limit_state(w: &super::WindowQuota, now_ms: i64) -> String {
+    match w
+        .resets_at_ms
+        .filter(|t| w.used_pct.is_some() && *t > now_ms)
+    {
+        Some(t) => format!(
+            "exhausted until {} (in {})",
+            clock(t, now_ms),
+            span(t - now_ms)
+        ),
+        None => "no quota data".to_owned(),
+    }
+}
+
 /// Text table: one block per harness and group, one line per window, times in local time.
 pub fn write_table(
     out: &mut impl Write,
@@ -119,6 +134,15 @@ pub fn write_table(
             snap.group
         )?;
         for w in &snap.windows {
+            if snap.source == super::opencode::SOURCE {
+                writeln!(
+                    out,
+                    "  {:<7}{}",
+                    w.window.label(),
+                    rate_limit_state(w, now_ms)
+                )?;
+                continue;
+            }
             let state = match (w.disabled, w.used_pct, w.resets_at_ms) {
                 (true, _, _) => "  disabled",
                 (false, Some(_), None) => "  no reset time",
