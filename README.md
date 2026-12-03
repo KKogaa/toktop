@@ -34,7 +34,8 @@ Press `?` inside the dashboard to show the same list as an overlay (`Esc` or `?`
 |---|---|
 | `1`-`5` | Show 5h, 24h, 7d, 30d or all-time usage |
 | `[` `]` / `Left` `Right` | Previous / next time window |
-| `p` | Toggle usage per project view |
+| `p` | Toggle usage per project view (repo rows; ao worktrees roll up into their repo) |
+| `w` | In projects: show worktrees as separate rows / roll them up again |
 | `j`/`k` / `Up` `Down` | Move selection up / down in projects, sessions or headroom |
 | `Enter` | Open selected project's sessions or session details |
 | `t` | Toggle the per-model token table (until the models view lands) |

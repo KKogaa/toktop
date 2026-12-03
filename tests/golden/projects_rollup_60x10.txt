@@ -1,0 +1,10 @@
+ toktop projects                      5h  24h  7d  30d  all
+
+  project         tokens share %                cost  cache
+> big             640.0k cc 88 oc 12          $3.37*    75%
+  solo             50.0k cc 100                $0.24    75%
+
+
+
+cost is estimated; n/a = unpriced; * = partial
+j/k select  Enter sessions  w worktrees  ? help  q quit

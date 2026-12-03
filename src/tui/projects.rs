@@ -8,18 +8,20 @@ use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState, Wrap};
 use super::chrome::{self, Key};
 use super::theme::{self, Tone};
 
+use crate::cache::{hit_ratio, CacheFields};
 use crate::pricing::{config_path, Prices};
 use crate::sources::{CollectedSource, Harness, Roots};
 use crate::tui::overview::{format_tokens, has_no_data};
 use crate::tui::sessions;
 use crate::usage::{
-    usage_by_project_in_window, usage_by_project_in_window_with_prices,
-    usage_by_session_in_window_with_prices, ProjectHarnessUsage, ProjectUsage, Window,
+    usage_by_project_grouped_in_window, usage_by_session_in_window_grouped, worktree_repo,
+    ProjectGrouping, ProjectUsage, Window,
 };
 
 const PROJECTS_KEYS: &[Key] = &[
     Key::new("j/k", "select", 1),
     Key::new("Enter", "sessions", 1),
+    Key::new("w", "worktrees", 2),
     Key::new("1-5", "window", 2),
     Key::new("p", "back", 3),
     Key::new("?", "help", 1),
@@ -31,6 +33,8 @@ const PROJECTS_KEYS: &[Key] = &[
 pub struct ProjectsState {
     /// Highlighted project name in the projects list (`None` selects the first row).
     pub selected_project: Option<String>,
+    /// Whether worktrees roll up into their repo (default) or show as separate rows.
+    pub grouping: ProjectGrouping,
     /// Active project drill-down, if the user pressed Enter on a project.
     pub drilldown: Option<ProjectDrilldown>,
 }
@@ -38,7 +42,9 @@ pub struct ProjectsState {
 /// Active drill-down into a single project's sessions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectDrilldown {
+    /// Row key under `grouping` (see [`crate::usage::project_group`]).
     pub project: String,
+    pub grouping: ProjectGrouping,
     /// Highlighted `(session_id, harness)` in the sessions list.
     pub selected_session: Option<(String, Harness)>,
     /// Explicitly opened session detail from a multi-session list.
@@ -54,10 +60,37 @@ impl ProjectsState {
         self.step(collected, window, now_ms, 1);
     }
 
+    fn projects(
+        &self,
+        collected: &[CollectedSource],
+        window: Window,
+        now_ms: i64,
+    ) -> Vec<ProjectUsage> {
+        usage_by_project_grouped_in_window(
+            collected,
+            window,
+            now_ms,
+            &Prices::builtin(),
+            self.grouping,
+        )
+    }
+
+    /// Switch between repo rollup and separate worktrees; a no-op inside a drill-down.
+    pub fn toggle_grouping(&mut self) {
+        if self.drilldown.is_some() {
+            return;
+        }
+        self.grouping = match self.grouping {
+            ProjectGrouping::Repo => ProjectGrouping::Worktrees,
+            ProjectGrouping::Worktrees => ProjectGrouping::Repo,
+        };
+        self.selected_project = None;
+    }
+
     fn step(&mut self, collected: &[CollectedSource], window: Window, now_ms: i64, delta: isize) {
         match &mut self.drilldown {
             None => {
-                let projects = usage_by_project_in_window(collected, window, now_ms);
+                let projects = self.projects(collected, window, now_ms);
                 let Some(current) = selected_index(&projects, self.selected_project.as_deref())
                 else {
                     return;
@@ -69,11 +102,12 @@ impl ProjectsState {
                 if drilldown.detail_session.is_some() {
                     return;
                 }
-                let list = usage_by_session_in_window_with_prices(
+                let list = usage_by_session_in_window_grouped(
                     collected,
                     window,
                     now_ms,
                     Some(&drilldown.project),
+                    drilldown.grouping,
                     &Prices::builtin(),
                 );
                 if list.len() <= 1 {
@@ -91,9 +125,10 @@ impl ProjectsState {
     }
 
     pub fn select(&mut self, collected: &[CollectedSource], window: Window, now_ms: i64) {
+        let grouping = self.grouping;
         match &mut self.drilldown {
             None => {
-                let projects = usage_by_project_in_window(collected, window, now_ms);
+                let projects = self.projects(collected, window, now_ms);
                 let Some(current) = selected_index(&projects, self.selected_project.as_deref())
                 else {
                     return;
@@ -102,6 +137,7 @@ impl ProjectsState {
                 self.selected_project = Some(project.clone());
                 self.drilldown = Some(ProjectDrilldown {
                     project,
+                    grouping,
                     selected_session: None,
                     detail_session: None,
                 });
@@ -110,11 +146,12 @@ impl ProjectsState {
                 if drilldown.detail_session.is_some() {
                     return;
                 }
-                let list = usage_by_session_in_window_with_prices(
+                let list = usage_by_session_in_window_grouped(
                     collected,
                     window,
                     now_ms,
                     Some(&drilldown.project),
+                    drilldown.grouping,
                     &Prices::builtin(),
                 );
                 if list.len() <= 1 {
@@ -176,18 +213,9 @@ pub fn empty_state(collected: &[CollectedSource], window: Window) -> Vec<String>
         vec![
             format!("No project usage in {window}."),
             String::new(),
-            "Switch windows (1-5, [ ]) to inspect another period.".to_owned(),
+            "Try a wider window: 3 (7d), 4 (30d) or 5 (all).".to_owned(),
         ]
     }
-}
-
-/// Format per-harness token counts, e.g. `claude-code 12.3k, opencode 4.5k`.
-pub fn format_harness_split(harnesses: &[ProjectHarnessUsage]) -> String {
-    harnesses
-        .iter()
-        .map(|h| format!("{} {}", h.harness.name(), format_tokens(h.totals.total())))
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// Share of agy tokens in the current view that could not be attributed to a project.
@@ -326,7 +354,11 @@ pub fn render_state_with_pricing(
         return;
     }
 
-    let body_area = chrome::frame(frame, area, "projects", window, PROJECTS_KEYS);
+    let title = match state.grouping {
+        ProjectGrouping::Repo => "projects",
+        ProjectGrouping::Worktrees => "projects (worktrees)",
+    };
+    let body_area = chrome::frame(frame, area, title, window, PROJECTS_KEYS);
 
     let (prices, notice) = Prices::load_or_builtin(pricing_path);
     let body_area = match notice {
@@ -348,8 +380,13 @@ pub fn render_state_with_pricing(
     match collected {
         None => frame.render_widget(Paragraph::new("collecting usage..."), body_area),
         Some(collected) => {
-            let projects =
-                usage_by_project_in_window_with_prices(collected, window, now_ms, &prices);
+            let projects = usage_by_project_grouped_in_window(
+                collected,
+                window,
+                now_ms,
+                &prices,
+                state.grouping,
+            );
             if projects.is_empty() {
                 let text: Vec<Line> = empty_state(collected, window)
                     .into_iter()
@@ -371,7 +408,7 @@ pub fn render_state_with_pricing(
             }
             if projects.iter().any(|p| !p.unpriced_models.is_empty()) {
                 footer_lines.push(
-                    Line::from("est. cost from prices; n/a = unpriced; * excludes unpriced")
+                    Line::from("cost is estimated; n/a = unpriced; * = partial")
                         .style(theme::style(Tone::Muted)),
                 );
             }
@@ -380,40 +417,155 @@ pub fn render_state_with_pricing(
                 let [table_area, note_area] =
                     Layout::vertical([Constraint::Min(1), Constraint::Length(footer_height)])
                         .areas(body_area);
-                frame.render_stateful_widget(table(&projects), table_area, &mut table_state);
+                frame.render_stateful_widget(
+                    table(&projects, table_area.width),
+                    table_area,
+                    &mut table_state,
+                );
                 frame.render_widget(Paragraph::new(footer_lines), note_area);
             } else {
-                frame.render_stateful_widget(table(&projects), body_area, &mut table_state);
+                frame.render_stateful_widget(
+                    table(&projects, body_area.width),
+                    body_area,
+                    &mut table_state,
+                );
             }
         }
     }
 }
 
-fn table(projects: &[ProjectUsage]) -> Table<'static> {
-    let rows = projects.iter().map(|project| {
+const TOKENS_W: u16 = 7;
+const SHARE_W: u16 = 18;
+const COST_W: u16 = 8;
+const CACHE_W: u16 = 6;
+const COLUMN_GAPS: u16 = 5;
+const HIGHLIGHT_W: u16 = 2;
+
+/// Short per-harness tag for the share column.
+fn harness_tag(harness: Harness) -> &'static str {
+    match harness {
+        Harness::ClaudeCode => "cc",
+        Harness::Agy => "agy",
+        Harness::Opencode => "oc",
+    }
+}
+
+/// Each harness's whole-percent share of the project's tokens, e.g. `cc 86 oc 14`.
+pub fn format_share(project: &ProjectUsage) -> String {
+    let total = project.totals.total();
+    if total == 0 {
+        return "-".to_owned();
+    }
+    let mut left = 100u64;
+    let last = project.harnesses.len().saturating_sub(1);
+    project
+        .harnesses
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let pct = if i == last {
+                left
+            } else {
+                ((h.totals.total() as f64 / total as f64 * 100.0).round() as u64).min(left)
+            };
+            left -= pct;
+            format!("{} {pct}", harness_tag(h.harness))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Cache hit ratio as a whole percent, or `n/a` when a harness in the row does not report it.
+pub fn format_cache(project: &ProjectUsage) -> String {
+    let harnesses: Vec<Harness> = project.harnesses.iter().map(|h| h.harness).collect();
+    if !CacheFields::across(&harnesses).read {
+        return "n/a".to_owned();
+    }
+    hit_ratio(&project.totals).map_or_else(
+        || "n/a".to_owned(),
+        |ratio| format!("{:.0}%", ratio * 100.0),
+    )
+}
+
+/// Keep the tail of `name` within `width` columns, marking the cut with a leading `…`.
+pub fn shorten_left(name: &str, width: usize) -> String {
+    let len = name.chars().count();
+    if len <= width {
+        return name.to_owned();
+    }
+    if width == 0 {
+        return String::new();
+    }
+    let tail: String = name.chars().skip(len - (width - 1)).collect();
+    format!("…{tail}")
+}
+
+/// Readable row names: the repo name for repo keys, `repo/session` for an ao worktree path and
+/// the last path component otherwise. Rows whose readable names collide fall back to the full
+/// key so no two rows look alike; everything is shortened from the left to `width`.
+pub fn display_names(keys: &[&str], width: usize) -> Vec<String> {
+    let readable: Vec<String> = keys
+        .iter()
+        .map(|key| match worktree_repo(key) {
+            Some(repo) => {
+                let session = key
+                    .split('/')
+                    .filter(|p| !p.is_empty())
+                    .skip_while(|p| *p != "worktrees")
+                    .nth(2);
+                session.map_or_else(|| repo.to_owned(), |s| format!("{repo}/{s}"))
+            }
+            None => key
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(key)
+                .to_owned(),
+        })
+        .collect();
+    keys.iter()
+        .zip(&readable)
+        .map(|(key, name)| {
+            let clash = readable.iter().filter(|other| *other == name).count() > 1;
+            shorten_left(if clash { key } else { name }, width)
+        })
+        .collect()
+}
+
+fn table(projects: &[ProjectUsage], width: u16) -> Table<'static> {
+    let name_w = width
+        .saturating_sub(HIGHLIGHT_W + TOKENS_W + SHARE_W + COST_W + CACHE_W + COLUMN_GAPS)
+        .max(8);
+    let keys: Vec<&str> = projects.iter().map(|p| p.project.as_str()).collect();
+    let names = display_names(&keys, usize::from(name_w));
+    let rows = projects.iter().zip(names).map(|(project, name)| {
         Row::new(vec![
-            Cell::from(project.project.clone()),
+            Cell::from(name),
             Cell::from(Line::from(format_tokens(project.totals.total())).right_aligned()),
-            Cell::from(format_harness_split(&project.harnesses)),
+            Cell::from(format_share(project)),
             Cell::from(Line::from(format_cost(project)).right_aligned()),
+            Cell::from(Line::from(format_cache(project)).right_aligned()),
         ])
     });
     let numeric = |s: &'static str| Cell::from(Line::from(s).right_aligned());
     Table::new(
         rows.collect::<Vec<_>>(),
         [
-            Constraint::Min(18),
-            Constraint::Length(9),
-            Constraint::Min(24),
-            Constraint::Length(10),
+            Constraint::Length(name_w),
+            Constraint::Length(TOKENS_W),
+            Constraint::Length(SHARE_W),
+            Constraint::Length(COST_W),
+            Constraint::Length(CACHE_W),
         ],
     )
     .header(
         Row::new(vec![
             Cell::from("project"),
             numeric("tokens"),
-            Cell::from("harnesses"),
-            numeric("est. cost"),
+            Cell::from("share %"),
+            numeric("cost"),
+            numeric("cache"),
         ])
         .bold(),
     )

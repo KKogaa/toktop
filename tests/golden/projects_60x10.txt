@@ -1,10 +1,10 @@
  toktop projects                      5h  24h  7d  30d  all
 
-  project               tokens harnesses                cost
-> /work/big             580.0k claude-code 500.0k, open .07*
-  /work/solo             50.0k claude-code 50.0k        0.24
+  project         tokens share %                cost  cache
+> big             580.0k cc 86 oc 14          $3.07*    75%
+  solo             50.0k cc 100                $0.24    75%
 
 
 
-est. cost from prices; n/a = unpriced; * excludes unpriced
-j/k select  Enter sessions  1-5 window  ? help  q quit
+cost is estimated; n/a = unpriced; * = partial
+j/k select  Enter sessions  w worktrees  ? help  q quit

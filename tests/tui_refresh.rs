@@ -172,7 +172,7 @@ fn new_usage_written_to_disk_appears_on_next_refresh_without_keypress() {
     app.view = View::Projects;
     let projects_after = screen(90, 16, &app, &roots);
     assert!(
-        projects_after.contains("/workspace/demo") && projects_after.contains("370"),
+        projects_after.contains("demo") && projects_after.contains("370"),
         "projects view did not reflect refreshed usage:\n{projects_after}"
     );
     assert!(app.stale.is_empty());

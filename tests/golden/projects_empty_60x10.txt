@@ -1,0 +1,10 @@
+ toktop projects                      5h  24h  7d  30d  all
+
+No project usage in 5h.
+
+Try a wider window: 3 (7d), 4 (30d) or 5 (all).
+
+
+
+
+j/k select  Enter sessions  w worktrees  ? help  q quit

@@ -328,6 +328,45 @@ pub struct ProjectUsage {
     pub unpriced_models: BTreeSet<String>,
 }
 
+/// How the projects view combines project paths into rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProjectGrouping {
+    /// One row per repo: ao worktrees (`.../.ao/data/worktrees/<repo>/<session>`) and the
+    /// repo itself roll up under the repo's name.
+    #[default]
+    Repo,
+    /// One row per project path exactly as the harness logged it.
+    Worktrees,
+}
+
+/// Name of the repo an ao worktree path belongs to, or `None` for any other path.
+pub fn worktree_repo(path: &str) -> Option<&str> {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    parts
+        .windows(4)
+        .find(|w| w[0] == ".ao" && w[1] == "data" && w[2] == "worktrees")
+        .map(|w| w[3])
+}
+
+/// Row key for `project` under `grouping`. [`ProjectGrouping::Repo`] maps an ao worktree
+/// to its repo name and any other path to its last component, so a repo and its
+/// worktrees share a key; names that are not paths (`unattributed`) are kept.
+pub fn project_group(project: &str, grouping: ProjectGrouping) -> String {
+    if grouping == ProjectGrouping::Worktrees {
+        return project.to_owned();
+    }
+    if let Some(repo) = worktree_repo(project) {
+        return repo.to_owned();
+    }
+    project
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(project)
+        .to_owned()
+}
+
 /// Aggregate usage events by project using built-in prices, sorted by total tokens descending (tie-broken by name).
 pub fn usage_by_project(events: &[UsageEvent]) -> Vec<ProjectUsage> {
     usage_by_project_with_prices(events, &Prices::builtin())
@@ -335,7 +374,7 @@ pub fn usage_by_project(events: &[UsageEvent]) -> Vec<ProjectUsage> {
 
 /// Aggregate usage events by project using `prices`, sorted by total tokens descending (tie-broken by name).
 pub fn usage_by_project_with_prices(events: &[UsageEvent], prices: &Prices) -> Vec<ProjectUsage> {
-    aggregate_projects(events.iter(), prices)
+    aggregate_projects(events.iter(), prices, ProjectGrouping::Worktrees)
 }
 
 /// Aggregate collected sources inside `window` relative to `now_ms` using built-in prices,
@@ -349,28 +388,46 @@ pub fn usage_by_project_in_window(
 }
 
 /// Aggregate collected sources inside `window` relative to `now_ms` using `prices`,
-/// sorted by total tokens descending.
+/// one row per project path, sorted by total tokens descending.
 pub fn usage_by_project_in_window_with_prices(
     collected: &[CollectedSource],
     window: Window,
     now_ms: i64,
     prices: &Prices,
 ) -> Vec<ProjectUsage> {
+    usage_by_project_grouped_in_window(
+        collected,
+        window,
+        now_ms,
+        prices,
+        ProjectGrouping::Worktrees,
+    )
+}
+
+/// [`usage_by_project_in_window_with_prices`] combined per `grouping`.
+pub fn usage_by_project_grouped_in_window(
+    collected: &[CollectedSource],
+    window: Window,
+    now_ms: i64,
+    prices: &Prices,
+    grouping: ProjectGrouping,
+) -> Vec<ProjectUsage> {
     let events = collected
         .iter()
         .filter(|src| src.status == Status::Found)
         .flat_map(|src| src.events.iter())
         .filter(|event| event_in_window(event, window, now_ms));
-    aggregate_projects(events, prices)
+    aggregate_projects(events, prices, grouping)
 }
 
 fn aggregate_projects<'a>(
     events: impl Iterator<Item = &'a UsageEvent>,
     prices: &Prices,
+    grouping: ProjectGrouping,
 ) -> Vec<ProjectUsage> {
     let mut grouped: BTreeMap<String, [BTreeMap<String, UsageTotals>; 3]> = BTreeMap::new();
     for event in events {
-        let project = project_name(event).to_owned();
+        let project = project_group(project_name(event), grouping);
         let slot = harness_slot(event.harness);
         grouped.entry(project).or_default()[slot]
             .entry(event.model.clone())
@@ -490,11 +547,22 @@ pub fn usage_by_session_with_prices<'a>(
     project: Option<&str>,
     prices: &Prices,
 ) -> Vec<SessionUsage> {
+    usage_by_session_grouped_with_prices(events, project, ProjectGrouping::Worktrees, prices)
+}
+
+/// [`usage_by_session_with_prices`] where `project` is a [`project_group`] key, so a repo's
+/// sessions include those of its worktrees under [`ProjectGrouping::Repo`].
+pub fn usage_by_session_grouped_with_prices<'a>(
+    events: impl IntoIterator<Item = &'a UsageEvent>,
+    project: Option<&str>,
+    grouping: ProjectGrouping,
+    prices: &Prices,
+) -> Vec<SessionUsage> {
     type Key = (String, String, usize);
     let mut grouped: BTreeMap<Key, SessionAcc> = BTreeMap::new();
     for event in events {
         let event_project = project_name(event);
-        if project.is_some_and(|wanted| wanted != event_project) {
+        if project.is_some_and(|wanted| wanted != project_group(event_project, grouping)) {
             continue;
         }
         let key = (
@@ -590,12 +658,31 @@ pub fn usage_by_session_in_window_with_prices(
     project: Option<&str>,
     prices: &Prices,
 ) -> Vec<SessionUsage> {
+    usage_by_session_in_window_grouped(
+        collected,
+        window,
+        now_ms,
+        project,
+        ProjectGrouping::Worktrees,
+        prices,
+    )
+}
+
+/// [`usage_by_session_in_window_with_prices`] with [`usage_by_session_grouped_with_prices`] semantics.
+pub fn usage_by_session_in_window_grouped(
+    collected: &[CollectedSource],
+    window: Window,
+    now_ms: i64,
+    project: Option<&str>,
+    grouping: ProjectGrouping,
+    prices: &Prices,
+) -> Vec<SessionUsage> {
     let events = collected
         .iter()
         .filter(|src| src.status == Status::Found)
         .flat_map(|src| src.events.iter())
         .filter(|event| event_in_window(event, window, now_ms));
-    usage_by_session_with_prices(events, project, prices)
+    usage_by_session_grouped_with_prices(events, project, grouping, prices)
 }
 
 fn project_name(event: &UsageEvent) -> &str {

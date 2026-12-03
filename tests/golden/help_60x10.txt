@@ -2,9 +2,9 @@
 │1-5    show 5h, 24h, 7d, 30d or all-time usage            │
 │[ ]    previous / next window (also Left / Right)         │
 │p      toggle the usage per project view                  │
+│w      projects: show worktrees as separate rows or rolled│
 │j/k    move selection up / down in projects, sessions or h│
 │Enter  open selected project's sessions or session details│
 │t      toggle the per-model token table                   │
 │h      toggle the fleet-route headroom view               │
-│m      toggle selected model exhausted / ok in headroom   │
 └──────────────────────────────────────────────────────────┘
