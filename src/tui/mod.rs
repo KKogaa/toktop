@@ -15,6 +15,7 @@ use crate::usage::{now_ms, Window};
 
 pub mod headroom;
 pub mod overview;
+pub mod projects;
 
 /// Smallest terminal that fits the overview table and its header without clipping columns.
 pub const MIN_WIDTH: u16 = 72;
@@ -32,6 +33,7 @@ pub enum View {
     #[default]
     Overview,
     Headroom,
+    Projects,
 }
 
 /// What a key press does.
@@ -39,6 +41,7 @@ pub enum View {
 pub enum Action {
     Quit,
     ToggleHeadroom,
+    ToggleProjects,
     SelectWindow(Window),
     PreviousWindow,
     NextWindow,
@@ -79,6 +82,12 @@ pub const KEYMAP: &[KeyGroup] = &[
         ],
     },
     KeyGroup {
+        label: "p",
+        short: "projects",
+        help: "toggle the usage per project view",
+        bindings: &[(KeyCode::Char('p'), Action::ToggleProjects)],
+    },
+    KeyGroup {
         label: "h",
         short: "headroom",
         help: "toggle the fleet-route headroom view",
@@ -103,7 +112,7 @@ pub fn action_for(code: KeyCode) -> Option<Action> {
         .map(|(_, action)| *action)
 }
 
-/// `1-5 window  [ ] cycle  h headroom  q quit`
+/// `1-5 window  [ ] cycle  p projects  h headroom  q quit`
 pub fn key_hint() -> String {
     KEYMAP
         .iter()
@@ -146,8 +155,15 @@ impl App {
             Action::Quit => return Outcome::Quit,
             Action::ToggleHeadroom => {
                 self.view = match self.view {
-                    View::Overview => View::Headroom,
                     View::Headroom => View::Overview,
+                    View::Overview | View::Projects => View::Headroom,
+                };
+                return Outcome::Continue;
+            }
+            Action::ToggleProjects => {
+                self.view = match self.view {
+                    View::Projects => View::Overview,
+                    View::Overview | View::Headroom => View::Projects,
                 };
                 return Outcome::Continue;
             }
@@ -212,6 +228,14 @@ pub fn draw(frame: &mut Frame, app: &App, roots: &Roots, fleet_paths: &FleetPath
                 now,
             );
         }
+        View::Projects => projects::render(
+            frame,
+            area,
+            app.window,
+            app.collected.as_deref(),
+            roots,
+            now,
+        ),
     }
 }
 
