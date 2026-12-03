@@ -1,6 +1,8 @@
 # 0002. Read harness data locally, offline and read-only
 
-- Status: accepted
+- Status: accepted. Partly superseded by [ADR 0004](0004-quota-through-vendor-clis.md): the
+  "no network calls" line below now means toktop makes none itself, but it may spawn `claude`
+  and `agy` for quota. The read-only rules stand.
 - Date: 2026-11-30
 - Brief: [docs/product/toktop/brief.md](../product/toktop/brief.md)
 
