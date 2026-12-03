@@ -11,7 +11,7 @@ Backlog: GitHub Project **toktop** (owner `KKogaa`), issues in `KKogaa/toktop`.
 |---|---|
 | Install toolchain | `rustup show` (reads `rust-toolchain.toml`, 1.81.0) |
 | Dev (dashboard) | `cargo run` / `cargo run -- --interval 5` |
-| Dev (report) | `cargo run -- quota [--json] [--offline]` / `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` / `cargo run -- projects --json` / `cargo run -- sessions --project <name> --json` / `cargo run -- route --json` |
+| Dev (report) | `cargo run -- quota [--json] [--offline]` / `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` / `cargo run -- projects --json` / `cargo run -- sessions --project <name> --json` / `cargo run -- route --json` / `cargo run -- status` |
 | Format | `cargo fmt --all` (CI: `cargo fmt --all --check`) |
 | Lint | `cargo clippy --all-targets --locked -- -D warnings` |
 | Test | `cargo test --locked` |
@@ -30,6 +30,7 @@ clippy, test and release build on every PR and on pushes to `main`.
   holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `w` worktrees apart/rolled up (projects), `t` tokens, `j`/`k`/`Up`/`Down` select, `Enter` drill into sessions/details, `h` headroom, `r` route preview, `?` help overlay (Esc/`?` closes), `q`/Esc
   back or quit), the minimum-size check and the loop, which collects on a background thread (start, window
   key, every `--interval` seconds, default 2 s).
+- `src/status.rs` — `toktop status` one-line tmux summary (pure formatter over cached `QuotaSnapshot`s; never spawns, no escape codes).
 - `src/fleet/` — read-only fleet-route readers: `models.rs` (fleet-models.json, pools, globs, roles),
   `state.rs` (fleet-route.json marks), `limits.rs` (`Meter`: output tokens vs the harness's
   per-window `limits`, warning at `threshold`, default 0.8), `route.rs` (`RoutePreview`: per-role

@@ -94,6 +94,21 @@ without a reset time reads `no reset time`, and with `--offline` agy shows as un
 fetch has been cached.
 `--offline` never starts any process. See [ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
 
+## tmux status line
+
+`toktop status` prints one plain line, for example `claude 58% · agy 9% ! · $4.20`: the tightest
+window's % left per harness (per model group when a harness reports several, as `agy/Gemini 9%`),
+`!` from 80% used and `!!` when exhausted, `~` before a stale number, and the estimated cost of
+the last 24 h. Unknown quota is left out, or `quota: n/a` when none is known. It only reads
+the quota cache (and `~/.claude.json`) plus local logs, never starts `claude` or `agy`, never
+prints escape codes and always exits 0, so run `toktop quota` (or keep the dashboard open) to keep
+the cache fresh. In `~/.tmux.conf`:
+
+```
+set -g status-interval 30
+set -g status-right '#(toktop status)'
+```
+
 ## Status
 Early: `summary` counts Claude Code, agy and OpenCode tokens per harness and model, and totals
 them per time window (5h, 24h, 7d, 30d, all). The text report adds an estimated USD cost from

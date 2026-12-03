@@ -6,6 +6,7 @@ pub mod fleet;
 pub mod pricing;
 pub mod quota;
 pub mod sources;
+pub mod status;
 pub mod tui;
 pub mod usage;
 
