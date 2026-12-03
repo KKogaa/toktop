@@ -287,13 +287,17 @@ pub fn render_with_pricing(
         }
         Content::Table { rows, total } => {
             let partial = total.cost.ends_with('*');
+            let keep = usize::from(body.height)
+                .saturating_sub(2 + usize::from(partial))
+                .max(1);
+            let rows = &rows[..rows.len().min(keep)];
             let table_height = rows.len() as u16 + 2;
             let [main, note] = Layout::vertical([
                 Constraint::Length(table_height.min(body.height)),
                 Constraint::Length(u16::from(partial)),
             ])
             .areas(body);
-            frame.render_widget(table(&rows, &total, body.width), main);
+            frame.render_widget(table(rows, &total, body.width), main);
             if partial {
                 frame.render_widget(
                     Paragraph::new(Span::styled(

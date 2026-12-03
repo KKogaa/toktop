@@ -274,6 +274,22 @@ fn models_long_names_are_shortened_and_numbers_stay_aligned() {
 }
 
 #[test]
+fn models_keeps_total_and_footnote_when_rows_do_not_fit() {
+    let mut a = models_app(Harness::ClaudeCode);
+    a.collected.as_mut().unwrap()[0].events.push(event(
+        Harness::ClaudeCode,
+        "claude-haiku-4",
+        "/work/big",
+        "s-7",
+        2,
+        500,
+    ));
+    let text = frame(&a, 60, 10);
+    assert!(text.contains("total"), "{text}");
+    assert!(text.contains("excl. unpriced"), "{text}");
+}
+
+#[test]
 fn models_costs_flag_unpriced_models() {
     let text = frame(&models_app(Harness::ClaudeCode), 80, 24);
     assert!(text.contains("n/a"), "{text}");
