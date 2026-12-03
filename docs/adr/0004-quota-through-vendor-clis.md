@@ -45,8 +45,10 @@ two commands, which make their own calls:
 Rules every quota provider follows:
 
 1. **Background only.** In the dashboard, spawning runs on a background thread; rendering and
-   input never wait on it. A one-shot command such as `toktop quota` reads the cached snapshot
-   first and waits for a fetch only when that snapshot isn't fresh, bounded by the timeout.
+   input never wait on it. `toktop quota` is the only command that may fetch in the
+   foreground: it reads the cached snapshot first and waits for a fetch only when that
+   snapshot isn't fresh, bounded by the timeout. Every other command (for example
+   `toktop status`, #65) only reads the cache and never spawns.
 2. **Every 5 minutes by default**, plus once at startup when there's no fresh snapshot. The
    interval is a setting, not a hard-coded constant.
 3. **10 s timeout, then kill.** A command still running after 10 s is killed and reaped, and
@@ -58,12 +60,17 @@ Rules every quota provider follows:
    stale and shows the error. A snapshot older than 3× the interval is stale even without an
    error. A quota % is never shown without its as-of time, and a failure is never shown as 0%
    or 100%: unknown stays unknown.
-6. **`--offline` disables spawning.** With it, toktop and every subcommand start no process;
-   they read only the cached snapshot and `~/.claude.json`.
-7. **One fetch per interval across instances.** The snapshot lives in toktop's own cache file,
-   `$XDG_CACHE_HOME/toktop/quota.json` (fallback `~/.cache/toktop/quota.json`). Before
-   spawning, toktop re-reads it and skips the fetch while its snapshot is younger than the
-   interval, so several toktop windows don't multiply calls.
+6. **`--offline` disables quota spawning.** With it, toktop and every subcommand start neither
+   `claude` nor `agy`. Claude Code quota is read from `~/.claude.json` only, agy quota shows
+   as unknown (agy keeps no local copy), and OpenCode keeps its offline DB source (#62).
+   Everything else is unaffected: local logs are still read, and `fleet-route mark`
+   (ADR 0003, #64) still runs, because it is not a quota fetch.
+7. **One fetch attempt per interval across instances.** The snapshot lives in toktop's own
+   cache file, `$XDG_CACHE_HOME/toktop/quota.json` (fallback `~/.cache/toktop/quota.json`),
+   which records both the last good result and the time of the last attempt per harness.
+   Before spawning, toktop re-reads it and skips the fetch while the last attempt, successful
+   or not, is younger than the interval. So several toktop windows don't multiply calls, and a
+   missing binary or an expired login isn't retried, with a 10 s wait, on every start.
 8. **Read only what's needed.** Parse only the quota keys; never read, store or print account,
    OAuth or token fields from `~/.claude.json` or the agy output.
 
