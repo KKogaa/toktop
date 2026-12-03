@@ -180,6 +180,56 @@ pub fn format_harness_split(harnesses: &[ProjectHarnessUsage]) -> String {
         .join(", ")
 }
 
+/// Share of agy tokens in the current view that could not be attributed to a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgyUnattributedShare {
+    pub unattributed: u64,
+    pub total: u64,
+}
+
+impl AgyUnattributedShare {
+    /// Percentage of agy tokens that are unattributed, in `0.0..=100.0`.
+    pub fn percent(&self) -> f64 {
+        if self.total == 0 {
+            0.0
+        } else {
+            self.unattributed as f64 / self.total as f64 * 100.0
+        }
+    }
+}
+
+/// Compute the unattributed share of agy tokens across `projects`, or `None` when
+/// there are no agy tokens in the active window.
+pub fn agy_unattributed_share(projects: &[ProjectUsage]) -> Option<AgyUnattributedShare> {
+    let mut total: u64 = 0;
+    let mut unattributed: u64 = 0;
+    for project in projects {
+        for harness in &project.harnesses {
+            if harness.harness == Harness::Agy {
+                let tokens = harness.totals.total();
+                total = total.saturating_add(tokens);
+                if project.project == "unattributed" {
+                    unattributed = unattributed.saturating_add(tokens);
+                }
+            }
+        }
+    }
+    (total > 0).then_some(AgyUnattributedShare {
+        unattributed,
+        total,
+    })
+}
+
+/// Format the agy unattributed token share, e.g. `agy unattributed: 25.0% (250.0k / 1.0M)`.
+pub fn format_agy_unattributed_share(share: &AgyUnattributedShare) -> String {
+    format!(
+        "agy unattributed: {:.1}% ({} / {})",
+        share.percent(),
+        format_tokens(share.unattributed),
+        format_tokens(share.total)
+    )
+}
+
 /// Format a project's estimated USD cost (`$1.25`, `$1.25*`, or `n/a`).
 pub fn format_cost(project: &ProjectUsage) -> String {
     match project.cost_usd {
@@ -308,18 +358,28 @@ pub fn render_state_with_pricing(
             }
             let mut table_state = TableState::default()
                 .with_selected(selected_index(&projects, state.selected_project.as_deref()));
-            let has_unpriced = projects.iter().any(|p| !p.unpriced_models.is_empty());
-            if has_unpriced && body_area.height > 2 {
-                let [table_area, note_area] =
-                    Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body_area);
-                frame.render_stateful_widget(table(&projects), table_area, &mut table_state);
-                frame.render_widget(
-                    Paragraph::new(
-                        Line::from("est. cost from prices; n/a = unpriced; * excludes unpriced")
-                            .dark_gray(),
-                    ),
-                    note_area,
+            let mut footer_lines: Vec<Line> = Vec::new();
+            if let Some(share) = agy_unattributed_share(&projects) {
+                let line = Line::from(format_agy_unattributed_share(&share));
+                footer_lines.push(if share.percent() > 20.0 {
+                    line.yellow()
+                } else {
+                    line.dark_gray()
+                });
+            }
+            if projects.iter().any(|p| !p.unpriced_models.is_empty()) {
+                footer_lines.push(
+                    Line::from("est. cost from prices; n/a = unpriced; * excludes unpriced")
+                        .dark_gray(),
                 );
+            }
+            let footer_height = footer_lines.len() as u16;
+            if footer_height > 0 && body_area.height > footer_height + 1 {
+                let [table_area, note_area] =
+                    Layout::vertical([Constraint::Min(1), Constraint::Length(footer_height)])
+                        .areas(body_area);
+                frame.render_stateful_widget(table(&projects), table_area, &mut table_state);
+                frame.render_widget(Paragraph::new(footer_lines), note_area);
             } else {
                 frame.render_stateful_widget(table(&projects), body_area, &mut table_state);
             }
