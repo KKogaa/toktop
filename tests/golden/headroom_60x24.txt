@@ -1,8 +1,8 @@
  toktop headroom                      5h  24h  7d  30d  all
 
 agy
-  ✖ gemini 5h      ░░░░░░░░░░░░░░░    0% left  resets 41m
-  ● gemini weekly  ████████░░░░░░░   55% left  resets 2d0h
+  ✖ Gemini 5h      ░░░░░░░░░░░░░░░    0% left  resets 41m
+  ● Gemini weekly  ████████░░░░░░░   55% left  resets 2d0h
 > gemini-4-neon-*           ● ok
     ≠ mismatch: quota 0% left, route ok
   claude-opus-5-5-*         ● ok

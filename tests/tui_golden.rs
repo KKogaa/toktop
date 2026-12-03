@@ -164,7 +164,7 @@ fn hr_quota() -> Vec<QuotaSnapshot> {
         ),
         hr_snapshot(
             Harness::Agy,
-            "gemini",
+            "Gemini Models",
             vec![
                 hr_window(QuotaWindow::FiveHour, Some(0.0), 41),
                 hr_window(QuotaWindow::Weekly, Some(55.0), 2 * 1440),
@@ -402,17 +402,46 @@ fn headroom_flags_quota_and_fleet_route_mismatches() {
 }
 
 #[test]
+fn headroom_matches_agy_pools_to_vendor_group_names() {
+    let mut a = headroom_app();
+    a.quota = vec![
+        hr_snapshot(
+            Harness::Agy,
+            "Claude and GPT models",
+            vec![hr_window(QuotaWindow::FiveHour, Some(0.0), 41)],
+            0,
+            false,
+        ),
+        hr_snapshot(
+            Harness::Agy,
+            "Gemini Models",
+            vec![hr_window(QuotaWindow::FiveHour, Some(70.0), 41)],
+            0,
+            false,
+        ),
+    ];
+    let text = frame(&a, 100, 40);
+    // Only the claude pool is empty: claude-opus-5-5-* is flagged, the gemini models are not.
+    assert_eq!(text.matches("≠ mismatch").count(), 1, "{text}");
+    let after = text.split("claude-opus-5-5-*").nth(1).unwrap();
+    assert!(
+        after.lines().nth(1).unwrap().contains("≠ mismatch"),
+        "{text}"
+    );
+}
+
+#[test]
 fn headroom_marks_stale_quota_and_does_not_flag_it() {
     let mut a = headroom_app();
     a.quota = vec![hr_snapshot(
         Harness::Agy,
-        "gemini",
+        "Gemini Models",
         vec![hr_window(QuotaWindow::FiveHour, Some(0.0), 41)],
         60,
         true,
     )];
     let text = frame(&a, 100, 40);
-    assert!(text.contains("◌ gemini 5h"), "{text}");
+    assert!(text.contains("◌ Gemini 5h"), "{text}");
     assert!(text.contains("stale: claude exited with 1"), "{text}");
     assert!(!text.contains("mismatch"), "{text}");
 }

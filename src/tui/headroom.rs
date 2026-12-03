@@ -344,7 +344,8 @@ fn quota_lines(
         if snap.group == "all" {
             w.window.label().to_owned()
         } else {
-            format!("{} {}", snap.group, w.window.label())
+            let name = snap.group.split_whitespace().next().unwrap_or(&snap.group);
+            format!("{name} {}", w.window.label())
         }
     };
     let label_width = snaps
@@ -431,9 +432,17 @@ fn snap_for<'a>(
         .harnesses
         .get(&model.harness)
         .and_then(|h| h.pool_of(&model.model));
-    pool.and_then(|p| snaps.iter().find(|s| s.group == p))
+    pool.and_then(|p| snaps.iter().find(|s| group_is_pool(&s.group, p)))
         .or_else(|| snaps.iter().find(|s| s.group == "all"))
         .copied()
+}
+
+/// Whether a vendor quota group names a fleet-route pool: the pool is a whole word of the
+/// group, ignoring case (`Gemini Models` is `gemini`, `Claude and GPT models` is `claude`).
+fn group_is_pool(group: &str, pool: &str) -> bool {
+    group
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| word.eq_ignore_ascii_case(pool))
 }
 
 /// Why fleet-route and the quota disagree, or `None` when they agree or the quota is unknown,
