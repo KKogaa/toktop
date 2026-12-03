@@ -13,6 +13,8 @@ cargo run -- --interval 5       # live dashboard refreshing every 5 seconds
 cargo run -- summary            # text report: totals for 5h, 24h, 7d, 30d and all time
 cargo run -- summary --window 5h  # one window only (5h, 24h, 7d, 30d, all)
 cargo run -- summary --json     # JSON for scripts
+cargo run -- projects --window 7d --json   # tokens and est. cost per project (window defaults to all)
+cargo run -- sessions --project <name> --json   # that project's sessions; unknown name: error, exit 1
 cargo install --path . --locked # install the binary
 ```
 All commands are in the [AGENTS.md](AGENTS.md#commands) table.

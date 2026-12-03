@@ -370,11 +370,7 @@ fn aggregate_projects<'a>(
 ) -> Vec<ProjectUsage> {
     let mut grouped: BTreeMap<String, [BTreeMap<String, UsageTotals>; 3]> = BTreeMap::new();
     for event in events {
-        let project = if event.project.trim().is_empty() {
-            "unattributed".to_owned()
-        } else {
-            event.project.clone()
-        };
+        let project = project_name(event).to_owned();
         let slot = harness_slot(event.harness);
         grouped.entry(project).or_default()[slot]
             .entry(event.model.clone())
@@ -453,5 +449,121 @@ fn harness_slot(harness: Harness) -> usize {
         Harness::ClaudeCode => 0,
         Harness::Agy => 1,
         Harness::Opencode => 2,
+    }
+}
+
+/// Aggregated token usage and estimated cost for one session of one harness.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SessionUsage {
+    pub project: String,
+    pub session: String,
+    pub harness: Harness,
+    pub totals: UsageTotals,
+    /// Estimated USD cost of priced models in this session,
+    /// or `None` when none of its models have a known price.
+    pub cost_usd: Option<f64>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub unpriced_models: BTreeSet<String>,
+    /// Timestamp of the newest event in the session, as reported by the harness.
+    pub last_activity: String,
+}
+
+/// Aggregate events by session using `prices`, optionally only those of `project`
+/// (blank projects count as `unattributed`), sorted by total tokens descending
+/// (tie-broken by project, then session).
+pub fn usage_by_session_with_prices<'a>(
+    events: impl IntoIterator<Item = &'a UsageEvent>,
+    project: Option<&str>,
+    prices: &Prices,
+) -> Vec<SessionUsage> {
+    type Key = (String, String, usize);
+    let mut grouped: BTreeMap<Key, (BTreeMap<String, UsageTotals>, String, i64)> = BTreeMap::new();
+    for event in events {
+        let event_project = project_name(event);
+        if project.is_some_and(|wanted| wanted != event_project) {
+            continue;
+        }
+        let key = (
+            event_project.to_owned(),
+            event.session.clone(),
+            harness_slot(event.harness),
+        );
+        let (models, last, last_ms) = grouped
+            .entry(key)
+            .or_insert_with(|| (BTreeMap::new(), String::new(), i64::MIN));
+        models
+            .entry(event.model.clone())
+            .or_default()
+            .add_event(event);
+        let ms = parse_timestamp_ms(&event.timestamp).unwrap_or(i64::MIN + 1);
+        if ms >= *last_ms {
+            *last_ms = ms;
+            last.clone_from(&event.timestamp);
+        }
+    }
+
+    let mut sessions: Vec<SessionUsage> = grouped
+        .into_iter()
+        .map(|((project, session, slot), (models, last_activity, _))| {
+            let mut totals = UsageTotals::default();
+            let mut usd = 0.0;
+            let mut has_priced = false;
+            let mut unpriced_models = BTreeSet::new();
+            for (model, model_totals) in models {
+                totals.add_totals(&model_totals);
+                match prices.price(&model) {
+                    Some(price) => {
+                        usd += price.cost_usd(&model_totals);
+                        has_priced = true;
+                    }
+                    None => {
+                        unpriced_models.insert(model);
+                    }
+                }
+            }
+            SessionUsage {
+                project,
+                session,
+                harness: Harness::ALL[slot],
+                totals,
+                cost_usd: has_priced.then_some(usd),
+                unpriced_models,
+                last_activity,
+            }
+        })
+        .collect();
+
+    sessions.sort_by(|a, b| {
+        b.totals
+            .total()
+            .cmp(&a.totals.total())
+            .then_with(|| a.project.cmp(&b.project))
+            .then_with(|| a.session.cmp(&b.session))
+    });
+    sessions
+}
+
+/// Aggregate collected sources inside `window` relative to `now_ms` by session,
+/// optionally only for `project`. See [`usage_by_session_with_prices`].
+pub fn usage_by_session_in_window_with_prices(
+    collected: &[CollectedSource],
+    window: Window,
+    now_ms: i64,
+    project: Option<&str>,
+    prices: &Prices,
+) -> Vec<SessionUsage> {
+    let events = collected
+        .iter()
+        .filter(|src| src.status == Status::Found)
+        .flat_map(|src| src.events.iter())
+        .filter(|event| event_in_window(event, window, now_ms));
+    usage_by_session_with_prices(events, project, prices)
+}
+
+fn project_name(event: &UsageEvent) -> &str {
+    if event.project.trim().is_empty() {
+        "unattributed"
+    } else {
+        &event.project
     }
 }
