@@ -4,7 +4,10 @@
 Antigravity (agy) and OpenCode usage: tokens per model and time window, estimated cost, cache
 efficiency, fleet-route headroom and routing.
 
-Personal tool, Linux only, fully offline.
+Personal tool, Linux only. toktop reads local data and makes no network calls itself. For
+quota % left (in progress), it runs the `claude` and `agy` CLIs in the background every 5
+minutes, which an `--offline` flag will turn off; see
+[ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
 
 ## Run it
 ```bash
