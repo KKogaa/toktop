@@ -308,10 +308,15 @@ fn corrupt_opencode_db_marks_only_opencode_stale_while_claude_still_loads() {
     assert!(app.stale.contains(&Harness::Opencode));
     assert!(!app.stale.contains(&Harness::ClaudeCode));
 
-    let rendered = screen(90, 16, &app, &roots);
-    assert!(rendered.contains("125"), "claude-code missing:\n{rendered}");
-    assert!(
-        rendered.contains("[stale]"),
-        "stale marker missing:\n{rendered}"
-    );
+    for width in [tui::MIN_WIDTH, 90] {
+        let rendered = screen(width, 16, &app, &roots);
+        assert!(
+            rendered.contains("125"),
+            "claude-code missing at width {width}:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("[stale]"),
+            "stale marker missing at width {width}:\n{rendered}"
+        );
+    }
 }

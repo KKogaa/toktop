@@ -262,8 +262,8 @@ fn table(rows: &[OverviewRow], stale: &HashSet<Harness>) -> Table<'static> {
             OverviewRow::Status { note, .. } => {
                 let status_cell = if is_stale {
                     Cell::from(Line::from(vec![
+                        Span::from("[stale] ").yellow().bold(),
                         Span::from(note.clone()).dark_gray(),
-                        Span::from(" [stale]").yellow().bold(),
                     ]))
                 } else {
                     Cell::from(Span::from(note.clone()).dark_gray())
