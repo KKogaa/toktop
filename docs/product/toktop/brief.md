@@ -12,7 +12,9 @@ Why this direction: it's the only option that replaces both `/usage` and `fleet-
 
 Decided constraints:
 - Rust, rustc 1.81.0. MSRV-safe crates: ratatui 0.29, clap 4.5, rusqlite 0.32.
-- Linux only. Fully offline: no network, including for pricing.
+- Linux only. Offline: toktop makes no network calls itself, including for pricing. Amended in
+  v2 by [ADR 0004](../../adr/0004-quota-through-vendor-clis.md): for quota only, it may spawn
+  `claude` and `agy`, which make their own calls.
 - fleet-route stays the single writer of its state. toktop shells out to `fleet-route mark`.
 
 ## Data sources
@@ -86,7 +88,7 @@ Kogaa confirmed that all four problems apply (looks, missing information, naviga
 The home screen shows a gauge row per harness/group and window (% left, resets in, ok/warn/exhausted), a cost/cache/tokens strip for the selected window, and the route pick. Every other view is redone on one shared look with a 60-column floor. We chose it because it answers both complaints on the first screen and keeps toktop's fleet-aware edge. We rejected a btop-style grid (biggest effort, and risks the density Kogaa dislikes) and fix-in-place on its own (it doesn't show what's left).
 
 Decisions (Kogaa, 2026-12-02):
-- Quota data: toktop runs `claude -p /usage` (then reads `~/.claude.json`) and `agy -p /quota` in the background every 5 min, with a 10 s timeout and no stdin. It keeps the last good result with an as-of time and stale marker, and `--offline` turns this off. OpenCode gets "exhausted until" offline from its rate-limit errors. The tech lead records this as ADR 0004, which amends the "no network" rule: toktop itself still makes no network calls.
+- Quota data: toktop runs `claude -p /usage` (then reads `~/.claude.json`) and `agy -p /quota` in the background every 5 min, with a 10 s timeout and no stdin. It keeps the last good result with an as-of time and stale marker, and `--offline` turns this off. OpenCode gets "exhausted until" offline from its rate-limit errors. Recorded as [ADR 0004](../../adr/0004-quota-through-vendor-clis.md), which amends the "no network" rule: toktop itself still makes no network calls.
 - Both 5h and weekly windows are shown for every harness/group.
 - At 0% left toktop shows the state and suggests `fleet-route mark` with one key. It never marks automatically.
 - Supports a 60-column tmux split.

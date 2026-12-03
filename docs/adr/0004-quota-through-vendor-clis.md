@@ -1,0 +1,95 @@
+# 0004. Fetch quota by running the vendor CLIs
+
+- **Status:** accepted. Partly supersedes [ADR 0002](0002-local-read-only-sources.md) (its "no network calls" line, for quota only)
+- **Date:** 2026-12-02
+- **Deciders:** Kogaa
+- **Brief:** [docs/product/toktop/brief.md](../product/toktop/brief.md), section "Redesign (v2): quota cockpit"
+- **Stories:** #57 (epic), #60 Claude Code quota, #61 agy quota, #62 OpenCode "exhausted until"
+
+## Context
+The v2 redesign puts "% left and resets in" for every harness and window on the home screen.
+That number isn't in the transcripts ADR 0002 reads. Only the vendors know it.
+
+ADR 0002 says toktop makes "no network calls", and ADR 0003 says prices are never fetched. Both
+were written before quota was in scope. Technical discovery on this machine (2026-12-02) found:
+
+| Harness | Command | Cost | Time | Where the result is |
+|---|---|---|---|---|
+| Claude Code | `claude -p "/usage"` | 0 turns, $0 | ~2.3 s | Rewrites `~/.claude.json`; key `cachedUsageUtilization` holds the 5h and weekly percent and `resets_at`, plus `fetchedAtMs`. Undocumented format. |
+| Antigravity | `agy -p "/quota" --output-format json` | 0 turns | ~2.9 s | stdout: `command.data.groups[].buckets[]` with `window` (5h/weekly), `remaining_fraction`, `reset_time`, `disabled`. No local copy. |
+| OpenCode | none | | | No quota command. Its DB holds z.ai 429 errors whose body gives the reset time, read offline under ADR 0002. |
+
+Both commands talk to the vendor with the user's own login. toktop would only start them.
+
+## Options
+1. **toktop spawns the vendor CLIs** in the background on a timer and keeps the last good
+   result. Pros: one binary, nothing else to install or schedule; fresh numbers for both
+   Claude Code and agy; toktop never handles credentials or vendor APIs. Cons: toktop now starts
+   other programs that use the network; `claude` rewrites `~/.claude.json` as a side effect;
+   relies on undocumented output.
+2. **An external refresher** (a systemd user timer or cron script) runs the same commands and
+   writes a snapshot that toktop only reads. Pros: toktop stays strictly offline. Cons: a second
+   thing to install and keep running; the dashboard shows stale or missing data when it isn't
+   set up; the same side effects still happen, just outside toktop.
+3. **Read `~/.claude.json` only**, with no spawning. Pros: no new behavior at all. Cons: the
+   value is only as fresh as the last interactive `/usage` the user ran, so it's often hours
+   old; agy keeps no local copy, so agy gets no quota; doesn't meet outcome 2 of the brief.
+
+## Decision
+Option 1. toktop **makes no network calls itself**. For quota only, it may spawn exactly these
+two commands, which make their own calls:
+
+- `claude -p "/usage"`, then re-read `cachedUsageUtilization` from `~/.claude.json`
+- `agy -p "/quota" --output-format json`, then parse its stdout
+
+Rules every quota provider follows:
+
+1. **Background only.** In the dashboard, spawning runs on a background thread; rendering and
+   input never wait on it. `toktop quota` is the only command that may fetch in the
+   foreground: it reads the cached snapshot first and waits for a fetch only when that
+   snapshot isn't fresh, bounded by the timeout. Every other command (for example
+   `toktop status`, #65) only reads the cache and never spawns.
+2. **Every 5 minutes by default**, plus once at startup when there's no fresh snapshot. The
+   interval is a setting, not a hard-coded constant.
+3. **10 s timeout, then kill.** A command still running after 10 s is killed and reaped, and
+   the fetch counts as failed.
+4. **stdin closed.** Each command gets a null stdin, so a login or confirmation prompt can't
+   hang it; it fails instead. stdout and stderr are captured, never passed to the terminal.
+5. **Last good result kept, with its as-of time.** A failed fetch (binary missing, timeout,
+   non-zero exit, login needed, unparseable output) keeps the previous snapshot, marks it
+   stale and shows the error. A snapshot older than 3× the interval is stale even without an
+   error. A quota % is never shown without its as-of time, and a failure is never shown as 0%
+   or 100%: unknown stays unknown.
+6. **`--offline` disables quota spawning.** With it, toktop and every subcommand start neither
+   `claude` nor `agy`. Claude Code quota is read from `~/.claude.json` only, agy quota shows
+   as unknown (agy keeps no local copy), and OpenCode keeps its offline DB source (#62).
+   Everything else is unaffected: local logs are still read, and `fleet-route mark`
+   (ADR 0003, #64) still runs, because it is not a quota fetch.
+7. **One fetch attempt per interval across instances.** The snapshot lives in toktop's own
+   cache file, `$XDG_CACHE_HOME/toktop/quota.json` (fallback `~/.cache/toktop/quota.json`),
+   which records both the last good result and the time of the last attempt per harness.
+   Before spawning, toktop re-reads it and skips the fetch while the last attempt, successful
+   or not, is younger than the interval. So several toktop windows don't multiply calls, and a
+   missing binary or an expired login isn't retried, with a 10 s wait, on every start.
+8. **Read only what's needed.** Parse only the quota keys; never read, store or print account,
+   OAuth or token fields from `~/.claude.json` or the agy output.
+
+## Consequences
+- **Harness-side write.** Running `claude` rewrites `~/.claude.json` (it updates
+  `cachedUsageUtilization` and may touch other keys). toktop causes that write but doesn't
+  perform it. toktop itself still never writes harness files or `fleet-route.json`
+  (ADR 0002, ADR 0003); it writes only under its own cache directory. If a vendor CLI records
+  the quota call as a session, that session has no token usage, so totals don't change.
+- **ADR 0002 is partly superseded**: its "no network calls" line now reads "toktop makes no
+  network calls itself; ADR 0004 lets it spawn `claude` and `agy` for quota". Its read-only
+  rules stand. ADR 0003 is unchanged: prices are never fetched.
+- **Fragile formats.** Both outputs are undocumented. Parsers are tolerant (unknown keys
+  ignored, missing fields shown as unknown) and covered by synthetic fixture tests, including
+  a malformed one.
+- **Tests never spawn the real CLIs.** The command runner is injectable, and tests use fake
+  executables or fixtures in a temp dir, so CI needs neither binary nor a login.
+- **Vendor rate limits.** At most one fetch per harness per interval. Watch for errors in the
+  first week. If the vendors object, raise the interval or switch to option 2 without changing
+  the snapshot format.
+- **OpenCode** stays fully offline: "exhausted until" comes from its DB (#62).
+- Revisit if a vendor ships a documented quota API or a local file that agy keeps up to date.

@@ -58,7 +58,10 @@ clippy, test and release build on every PR and on pushes to `main`.
 - **Never commit real transcripts or DB rows**: they contain prompts and paths. Write small
   synthetic fixtures shaped like the samples in ADR 0002.
 - Read-only toward harness data. Never write `fleet-route.json`; shell out to
-  `fleet-route mark` (ADR 0003). No network calls.
+  `fleet-route mark` (ADR 0003). toktop makes no network calls itself; the only exception is
+  spawning `claude -p "/usage"` and `agy -p "/quota" --output-format json` for quota, under the
+  rules in ADR 0004 (background, 5 min, 10 s timeout, stdin closed, `--offline` turns it off).
+  Tests never spawn the real CLIs.
 - Keep MSRV 1.81: if `cargo build` reports a crate needs a newer rustc, pin an older version
   (`cargo update <crate> --precise <ver>`) rather than bumping the toolchain.
 
@@ -73,7 +76,8 @@ clippy, test and release build on every PR and on pushes to `main`.
   breaking changes.
 - Key ADRs: [0001 stack](docs/adr/0001-rust-single-binary.md),
   [0002 data sources](docs/adr/0002-local-read-only-sources.md),
-  [0003 pricing & fleet-route](docs/adr/0003-offline-pricing-and-fleet-route.md).
+  [0003 pricing & fleet-route](docs/adr/0003-offline-pricing-and-fleet-route.md),
+  [0004 quota via vendor CLIs](docs/adr/0004-quota-through-vendor-clis.md).
 
 ## Definition of done
 Acceptance criteria met, tests added, `cargo fmt`, `clippy -D warnings` and `cargo test` pass
