@@ -8,7 +8,7 @@ Personal tool, Linux only, fully offline.
 
 ## Run it
 ```bash
-cargo run                       # live dashboard (1-5 window, h headroom, q to quit)
+cargo run                       # live dashboard (press ? for keys)
 cargo run -- --interval 5       # live dashboard refreshing every 5 seconds
 cargo run -- summary            # text report: totals for 5h, 24h, 7d, 30d and all time
 cargo run -- summary --window 5h  # one window only (5h, 24h, 7d, 30d, all)
@@ -19,6 +19,22 @@ cargo run -- route --json       # chosen model and fallback chain per role as JS
 cargo install --path . --locked # install the binary
 ```
 All commands are in the [AGENTS.md](AGENTS.md#commands) table.
+
+### Dashboard keys
+Press `?` inside the dashboard to show the same list as an overlay (`Esc` or `?` closes it).
+
+| Key | Action |
+|---|---|
+| `1`-`5` | Show 5h, 24h, 7d, 30d or all-time usage |
+| `[` `]` / `Left` `Right` | Previous / next time window |
+| `p` | Toggle usage per project view |
+| `j`/`k` / `Up` `Down` | Move selection up / down in projects, sessions or headroom |
+| `Enter` | Open selected project's sessions or session details |
+| `h` | Toggle fleet-route headroom view |
+| `m` | Toggle selected model exhausted / ok in headroom (via `fleet-route mark`) |
+| `r` | Toggle fleet-route preview view |
+| `?` | Show or hide the in-app key list |
+| `q` / `Esc` | Quit (`Esc` backs out of sessions or help first, then quits) |
 
 ### `summary --json`
 stdout holds exactly one JSON document; errors go to stderr with a non-zero exit. Token totals
