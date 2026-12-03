@@ -26,12 +26,14 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/lib.rs` — library root; shared by the binary and `tests/`.
 - `src/cli.rs` — clap commands and text/JSON report output.
 - `src/tui/` — ratatui dashboard, one file per view (`overview.rs`, `headroom.rs`); `mod.rs`
-  holds the `KEYMAP` table (`1`-`5`/`[`/`]` window, `h` headroom, `q`/Esc quit), the
-  minimum-size check and the loop, which collects on a background thread (start, window
+  holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in either view, `h` headroom, `q`/Esc
+  quit), the minimum-size check and the loop, which collects on a background thread (start, window
   key, every 60 s).
 - `src/fleet/` — read-only fleet-route readers: `models.rs` (fleet-models.json, pools, globs),
-  `state.rs` (fleet-route.json marks); `Headroom::load` gives each allowed model's exhausted/ok
-  state. Paths from `FleetPaths` (`$TOKTOP_FLEET_MODELS`, `$XDG_STATE_HOME`).
+  `state.rs` (fleet-route.json marks), `limits.rs` (`Meter`: output tokens vs the harness's
+  per-window `limits`, warning at `threshold`, default 0.8); `Headroom::load` gives each allowed
+  model's exhausted/ok state and its harness's limits. Paths from `FleetPaths`
+  (`$TOKTOP_FLEET_MODELS`, `$XDG_STATE_HOME`).
 - `src/sources/` — one module per harness (`claude.rs`, `agy.rs`, `opencode.rs`) that turns local
   logs into usage events. `mod.rs` holds `Harness`, `Roots`, detection and `collect` (reads every
   source once; `CollectedSource::status_for_window` filters the collected events per window).

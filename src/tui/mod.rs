@@ -156,9 +156,22 @@ impl App {
             Action::NextWindow => step_window(self.window, 1),
         };
         self.window = window;
-        self.view = View::Overview;
         Outcome::Refresh
     }
+}
+
+/// `window  5h  24h ...` with the selected window highlighted, shown above each view's table.
+pub fn window_tabs(selected: Window) -> Line<'static> {
+    let mut spans = vec![Span::from("window ")];
+    for window in Window::ALL {
+        let label = format!(" {window} ");
+        spans.push(if window == selected {
+            Span::from(label).reversed().bold()
+        } else {
+            Span::from(label)
+        });
+    }
+    Line::from(spans)
 }
 
 fn step_window(window: Window, by: usize) -> Window {
@@ -190,7 +203,14 @@ pub fn draw(frame: &mut Frame, app: &App, roots: &Roots, fleet_paths: &FleetPath
         View::Headroom => {
             // Re-read on every redraw so a fleet-route change shows on the next refresh.
             let headroom = Headroom::load(fleet_paths, now);
-            headroom::render(frame, area, &headroom, now);
+            headroom::render(
+                frame,
+                area,
+                &headroom,
+                app.window,
+                app.collected.as_deref(),
+                now,
+            );
         }
     }
 }

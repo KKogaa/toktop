@@ -1,11 +1,16 @@
-//! Reader for fleet-route's `fleet-models.json`: which models each harness may use, and its
-//! quota pools.
+//! Reader for fleet-route's `fleet-models.json`: which models each harness may use, its quota
+//! pools and its usage limits.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::Context;
 use serde::Deserialize;
+
+use crate::usage::Window;
+
+/// Warning fraction of a limit when the config sets no `threshold` (fleet-route's default).
+pub const DEFAULT_THRESHOLD: f64 = 0.8;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct FleetModels {
@@ -21,6 +26,37 @@ pub struct HarnessConfig {
     /// Quota pools: pool name to the model globs it covers (agy has `gemini` and `claude`).
     #[serde(default)]
     pub pools: BTreeMap<String, Vec<String>>,
+    /// Limits keyed by window (`5h`, `7d`); keys that match no toktop window are ignored.
+    #[serde(default)]
+    pub limits: BTreeMap<String, Option<WindowLimit>>,
+    /// Fraction of a limit at which usage is a warning.
+    #[serde(default)]
+    pub threshold: Option<f64>,
+}
+
+/// One window's cap. `null` means not calibrated yet.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WindowLimit {
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
+}
+
+impl HarnessConfig {
+    /// The output-token cap for `window`, or `None` when it is absent, `null` or zero.
+    pub fn limit(&self, window: Window) -> Option<u64> {
+        self.limits
+            .get(window.name())?
+            .as_ref()?
+            .output_tokens
+            .filter(|&n| n > 0)
+    }
+
+    /// The configured warning fraction, or `DEFAULT_THRESHOLD` when missing or not positive.
+    pub fn threshold(&self) -> f64 {
+        self.threshold
+            .filter(|t| t.is_finite() && *t > 0.0)
+            .unwrap_or(DEFAULT_THRESHOLD)
+    }
 }
 
 impl FleetModels {
