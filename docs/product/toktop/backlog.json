@@ -8,19 +8,29 @@
     "outcomes": [
       "Kogaa stops using /usage and fleet-route usage for 2 straight weeks",
       "All 3 harnesses reported in under 1s on a warm cache, within 2% of a manual spot-check per harness",
-      "toktop summary --json has a stable schema and is used by at least one script or agent"
+      "toktop summary --json has a stable schema and is used by at least one script or agent",
+      "Redesign: from the home screen at 80x24, Kogaa reads % left and reset time for every Claude Code and agy window in under 2 s, and stops opening /usage and agy /quota for 2 straight weeks",
+      "Redesign: every quota % toktop shows matches the vendor's own /usage or /quota from the same fetch, and is never shown without its as-of time",
+      "Redesign: every view passes the tui-design clutter audit and renders with no cut-off headers or states at 80x24 and in a 60-column tmux split, guarded by golden-frame tests in CI"
     ],
     "outOfScope": [
       "Live ao subagent tree",
       "Burn-rate sparklines and ETA alerts",
       "Network pricing fetch",
       "macOS and Windows",
-      "Publishing to crates.io"
+      "Publishing to crates.io",
+      "Redesign: burn-rate projection ('limit at ~HH:MM') and sparklines",
+      "Redesign: OpenCode % left (no local or CLI source), agy /credits",
+      "Redesign: marking fleet-route exhausted automatically",
+      "Redesign: mouse support and the ratatui 0.30 upgrade"
     ],
     "openQuestions": [
       "Exact OpenCode storage schema on this machine (tech-lead)",
       "Can fleet-route expose its route decision as a JSON command instead of toktop mirroring it? (Kogaa)",
-      "Default TUI refresh interval (Kogaa, proposed 2s)"
+      "Default TUI refresh interval (Kogaa, proposed 2s)",
+      "Redesign: which fleet-route mark key matches each agy quota group (agy:gemini, agy:claude)? Developer verifies against fleet-route in exhausted-suggest",
+      "Redesign: the time zone of z.ai's 'limit will reset at' text in OpenCode errors (developer verifies, shows it as unverified until then)",
+      "Redesign: should 'toktop projects --json' also roll worktrees up to their repo? (Kogaa; stays unchanged for now)"
     ]
   },
   "epics": [
@@ -391,6 +401,234 @@
           "priority": "P2",
           "size": "XS",
           "dependsOn": ["role-preview"]
+        }
+      ]
+    },
+    {
+      "id": "quota-left",
+      "title": "See how much quota I have left in every harness",
+      "description": "The home screen becomes a quota cockpit: % left and reset time for each Claude Code and agy window (5h and weekly, per agy model group), OpenCode's 'exhausted until', plus cost, cache % and the route pick. Quota comes from the vendors' own CLIs (claude -p /usage, agy -p /quota), run by toktop in the background, as decided with Kogaa on 2026-12-02 and recorded in ADR 0004.",
+      "outcome": "Kogaa stops opening /usage and agy /quota for 2 straight weeks; every quota number matches the vendor's and shows its as-of time.",
+      "priority": "P0",
+      "stories": [
+        {
+          "id": "adr-quota-cli",
+          "title": "ADR 0004: fetch quota through the vendor CLIs",
+          "story": "As the fleet operator, I want the decision to let toktop run claude and agy for quota recorded and the docs updated, so that later stories and reviewers aren't blocked by the 'no network calls' rule.",
+          "acceptance": [
+            "Given ADR 0002/0003 say 'no network calls', when ADR 0004 is merged, then it states that toktop makes no network calls itself but may spawn 'claude -p /usage' and 'agy -p /quota --output-format json' for quota only, and it lists the options considered (spawn, external refresher, ~/.claude.json only)",
+            "Given ADR 0004, when it is read, then it fixes the rules: background only, every 5 min by default, 10 s timeout with kill, stdin closed, last good result kept with an as-of time, an --offline flag that disables spawning, and spawning skipped while a fresh cached snapshot exists (so several toktop instances don't multiply calls)",
+            "Given ADR 0004, when it is read, then it notes that running claude rewrites ~/.claude.json (a harness-side write toktop causes) and that toktop still never writes harness files or fleet-route.json",
+            "Given the ADR is merged, when AGENTS.md, README and the brief are read, then the 'no network' wording is amended to point at ADR 0004 and ADR 0002 says it is partly superseded"
+          ],
+          "priority": "P0",
+          "size": "XS",
+          "notes": "Owner: tech-lead (docs only, no code). Boundary: docs/adr/, AGENTS.md, README.md, docs/product/toktop/brief.md. Source: technical discovery 2026-12-02 (claude /usage 0 turns, $0, ~2.3 s; agy /quota 0 turns, ~2.9 s).",
+          "dependsOn": []
+        },
+        {
+          "id": "quota-claude",
+          "title": "Claude Code quota left, with 'toktop quota'",
+          "story": "As the fleet operator, I want toktop to know my Claude Code session (5h) and weekly usage % and reset times, so that I see what I have left without opening /usage.",
+          "acceptance": [
+            "Given ~/.claude.json has cachedUsageUtilization, when I run 'toktop quota', then it prints Claude Code 5h and weekly % used, % left, the reset time in local time and the as-of time from fetchedAtMs",
+            "Given toktop is running without --offline, when 5 minutes have passed since the last fetch (or at startup), then a background thread runs 'claude -p /usage' with a 10 s timeout and closed stdin, then re-reads ~/.claude.json; the UI thread never waits on it",
+            "Given the claude CLI is missing, times out, exits non-zero or asks for login, when the fetch fails, then the last good snapshot is kept, marked stale with its as-of time, and the error is shown; it is never shown as 0% or 100%",
+            "Given a snapshot older than 3x the refresh interval (15 min by default), when it is displayed, then it carries a stale marker",
+            "Given --offline, when toktop or 'toktop quota' runs, then no process is spawned and only ~/.claude.json is read",
+            "Given a cached snapshot younger than the refresh interval in toktop's cache file, when a second toktop instance starts, then it reuses that snapshot instead of spawning claude again",
+            "Given 'toktop quota --json', when it runs, then it prints schema_version and one entry per harness/group/window with used_pct, left_pct, resets_at (RFC3339), fetched_at, stale and error",
+            "Given a cachedUsageUtilization with unknown extra keys, null fields or a missing five_hour block (fixture), when it is parsed, then known fields are read, missing ones show as unknown, and no panic occurs"
+          ],
+          "priority": "P0",
+          "size": "M",
+          "notes": "Defines the shared contract: src/quota/ with QuotaSnapshot { harness, group, windows: [{ window: FiveHour|Weekly, used_pct, resets_at, disabled }], fetched_at, source, stale, error }, the background refresher, the cache file ($XDG_CACHE_HOME/toktop/quota.json) and 'toktop quota [--json] [--offline]'. quota-agy and quota-opencode add providers to it, and the cockpit, headroom and status line read it. Parse only the keys needed (five_hour, seven_day, limits[] kind/percent/resets_at); the other keys are undocumented and obfuscated. Read only cachedUsageUtilization, never print account/oauth fields. Fixtures are synthetic. Paths from Roots. New CLI command is additive: no JSON_SCHEMA_VERSION bump for existing commands.",
+          "dependsOn": ["adr-quota-cli"]
+        },
+        {
+          "id": "quota-agy",
+          "title": "agy quota left per model group",
+          "story": "As the fleet operator, I want toktop to show agy's 5h and weekly quota left for each model group (Gemini, Claude and GPT), so that I know which agy pool can still take work.",
+          "acceptance": [
+            "Given toktop is not --offline, when the refresher runs, then it runs 'agy -p \"/quota\" --output-format json' with a 10 s timeout and closed stdin, and maps each command.data.groups[].buckets[] to a QuotaSnapshot window (left = remaining_fraction x 100, resets_at from reset_time)",
+            "Given a bucket with disabled = true or reset_time = null, when it is shown, then it reads 'disabled' or 'no reset time' and is never shown as 100% left",
+            "Given the agy CLI fails, times out or returns JSON without command.data, when the fetch ends, then the last good agy snapshot is kept and marked stale with the error, as for Claude",
+            "Given 'toktop quota' and 'toktop quota --json', when agy data exists, then each agy group appears separately with both windows"
+          ],
+          "priority": "P0",
+          "size": "S",
+          "notes": "Boundary: src/quota/agy.rs plus registering it in the refresher. Consumes the QuotaSnapshot contract from quota-claude. agy keeps no local copy of its quota (verified 2026-12-02), so --offline shows agy quota as unknown. Fixtures: synthetic /quota JSON including a disabled bucket and a null reset_time.",
+          "dependsOn": ["quota-claude"]
+        },
+        {
+          "id": "quota-opencode",
+          "title": "OpenCode 'exhausted until' from its rate-limit errors",
+          "story": "As the fleet operator, I want toktop to tell me when OpenCode's plan is exhausted and when it resets, so that I don't route work to it while it's blocked.",
+          "acceptance": [
+            "Given opencode.db has an assistant message with error.data.statusCode 429 whose responseBody says the limit resets at a time still in the future, when toktop reads it (read-only, offline), then OpenCode's z.ai group shows 'exhausted until <local time>'",
+            "Given the newest 429 reset time has passed, or there is no 429, when quota is shown, then OpenCode shows 'no quota data' (not a percentage)",
+            "Given a 429 row whose body doesn't parse, when it is read, then it is skipped and counted as a warning, with no panic"
+          ],
+          "priority": "P1",
+          "size": "S",
+          "notes": "Boundary: src/quota/opencode.rs reading the existing read-only SQLite connection pattern from src/sources/opencode.rs. Consumes QuotaSnapshot (a window with used_pct 100 and resets_at, source 'rate-limit error'). Time zone of the z.ai text is unverified: confirm with Kogaa or mark the time as approximate. No network, no API keys.",
+          "dependsOn": ["quota-claude"]
+        },
+        {
+          "id": "cockpit-home",
+          "title": "Quota cockpit home screen",
+          "story": "As the fleet operator, I want running toktop to open on a screen that shows how much I have left in each harness, what the window cost and what fleet-route would pick, so that I can decide what to run next at a glance.",
+          "acceptance": [
+            "Given quota snapshots, when I run toktop, then the first screen shows one gauge row per harness/group and window (Claude 5h and weekly; agy per group 5h and weekly; OpenCode status) with a bar, '% left', 'resets in Xh Ym', and ok/warn/exhausted state shown by colour and a symbol",
+            "Given a window at or above the warning threshold (default 80% used), when it is shown, then it uses the warn style; at 100% used it uses the exhausted style; both remain distinguishable under NO_COLOR",
+            "Given the selected time window (1-5 / [ ]), when the home screen renders, then a strip shows total cost, cache %, output and input tokens for that window across harnesses, with n/a for unpriced models as the CLI does",
+            "Given fleet-route state, when the home screen renders, then one compact line shows the pick for each role (plan, implement, review, scout)",
+            "Given a stale or failed snapshot, when it renders, then its row shows 'as of HH:MM' and a stale or error marker; given --offline, the header says offline",
+            "Given no quota data at all and no usage, when toktop opens, then an empty state says which sources were tried and how to get quota (run without --offline, log in to claude/agy)",
+            "Given a 60-column terminal, when the home screen renders, then gauges, % left and resets-in stay visible, while the role line and the token columns collapse or move below; nothing is cut mid-word",
+            "Given the clutter audit from the tui-design skill, when the PR is opened, then it lists what was removed from the old overview (raw cache rd/wr columns, per-harness total rows, empty space) and the reason for each kept element",
+            "Given the view's golden-frame tests, when cargo test runs, then rendered frames at 80x24, 60x24 and the declared minimum size (NO_COLOR, fixed fixture data and a fixed clock) match the committed snapshots"
+          ],
+          "priority": "P0",
+          "size": "L",
+          "notes": "Boundary: replaces src/tui/overview.rs as the home view; the per-model token table moves to models-view. Consumes QuotaSnapshot (quota-claude) and the gauge-row widget, style tokens and golden harness from tui-chrome; reuses the existing cost/cache aggregation and RoutePreview. agy and OpenCode rows appear automatically once their providers land; no dependency on those stories. Add keys to KEYMAP only.",
+          "dependsOn": ["quota-claude", "tui-chrome"]
+        },
+        {
+          "id": "exhausted-suggest",
+          "title": "Suggest marking fleet-route exhausted when quota hits 0%",
+          "story": "As the fleet operator, I want toktop to suggest marking a harness exhausted in fleet-route when its quota reaches 0% left, so that routing stops sending work there with one key, never without me.",
+          "acceptance": [
+            "Given a quota window at 0% left whose fleet-route state is ok, when it is shown on the home or headroom screen, then the row says 'quota 0% - press m to mark exhausted'",
+            "Given that suggestion, when I press m and confirm, then toktop runs 'fleet-route mark <key> exhausted' for the matching harness/group and refreshes the state; it never writes fleet-route.json itself",
+            "Given quota at 0%, when I don't press anything, then nothing is marked (no automatic marking)",
+            "Given fleet-route is missing or the mark command fails, when I confirm, then the error is shown and the state is unchanged"
+          ],
+          "priority": "P1",
+          "size": "S",
+          "notes": "Boundary: the suggestion row and the m-key flow on cockpit and headroom; reuses the existing toggle-exhausted shell-out (src/fleet). Verify which fleet-route mark key matches each agy group (agy:gemini / agy:claude) before mapping. Read-only toward fleet-route state (ADR 0003).",
+          "dependsOn": ["cockpit-home"]
+        },
+        {
+          "id": "status-line",
+          "title": "'toktop status' one-line summary for tmux",
+          "story": "As the fleet operator, I want a one-line 'claude 71% · agy 9% ! · $4.20' summary, so that I see quota left in my tmux status bar without opening the dashboard.",
+          "acceptance": [
+            "Given a cached quota snapshot, when I run 'toktop status', then it prints one line with % left for the tightest window of each harness/group, a warn/exhausted mark, and the 24h cost, then exits 0",
+            "Given 'toktop status' runs, when it executes, then it only reads toktop's cache file and local logs, never spawns claude or agy, and finishes within 200 ms on a warm cache",
+            "Given no cache file, when 'toktop status' runs, then it prints 'quota: n/a' for the missing parts and exits 0",
+            "Given NO_COLOR or a non-TTY stdout, when it prints, then the output has no escape codes; golden tests pin stdout and the exit code"
+          ],
+          "priority": "P2",
+          "size": "S",
+          "notes": "Boundary: a new CLI subcommand in src/cli.rs only. Consumes the QuotaSnapshot cache from quota-claude. Example tmux line goes in the README.",
+          "dependsOn": ["quota-claude"]
+        }
+      ]
+    },
+    {
+      "id": "dashboard-redesign",
+      "title": "A dashboard that reads well in every view",
+      "description": "Kogaa called the TUI horrible: colour, truncation, empty space, missing information and navigation, in every view. This epic gives all views one look (semantic colours that survive NO_COLOR, clear selected window, a footer key strip), a 60-column floor, and redoes projects, sessions, headroom, route and the per-model table, each guarded by golden-frame tests at 80x24, 60x24 and the declared minimum.",
+      "outcome": "Every view passes the tui-design clutter audit and renders without cut-off headers or states at 80x24 and in a 60-column split, guarded by golden frames in CI.",
+      "priority": "P0",
+      "stories": [
+        {
+          "id": "tui-chrome",
+          "title": "One look for every view: styles, header, footer, 60-column floor",
+          "story": "As the fleet operator, I want every toktop view to share clear colours, a visible selected window and a key strip that fits, so that the dashboard looks deliberate and works in a 60-column tmux split.",
+          "acceptance": [
+            "Given any view, when it renders, then the header shows the view name and the time-window tabs with the selected one highlighted (not just listed)",
+            "Given any view, when it renders, then the footer shows that view's keys and drops the least important ones first as the width shrinks, never cutting a key mid-word",
+            "Given NO_COLOR is set, when any view renders, then ok, warn, exhausted, stale and selected are still told apart by symbol or bold/reverse",
+            "Given a terminal of 60 columns, when any existing view renders, then it renders (MIN_WIDTH lowered from 72 to 60); below the declared minimum it shows 'terminal too small: need WxH, have wxh' instead of a broken layout",
+            "Given the terminal is resized while toktop runs, when the next frame renders, then the layout reflows to the new size",
+            "Given the reusable gauge-row widget (label, bar, % left, resets-in, state, as-of), when it is rendered at 60 and 80 columns in tests, then its golden frames match",
+            "Given the golden-frame test harness, when cargo test runs, then every existing view has golden frames at 80x24, 60x24 and the declared minimum (NO_COLOR, fixed fixtures and clock)"
+          ],
+          "priority": "P0",
+          "size": "M",
+          "notes": "Shared foundation for every other view story: semantic style tokens (no colour literals in views), header/footer, the size check in src/tui/mod.rs, the gauge-row widget (pure, takes plain values, no quota dependency) and the golden test harness (ratatui TestBackend, text snapshot files under tests/; use insta only if it builds on rustc 1.81). Existing views keep their content in this story; only chrome changes. Owns src/tui/mod.rs chrome and a new src/tui/theme.rs / widgets module.",
+          "dependsOn": []
+        },
+        {
+          "id": "projects-redesign",
+          "title": "Projects view: readable names, worktrees rolled up, cost and cache",
+          "story": "As the fleet operator, I want the projects view to show each repo once with readable names, cost and cache %, so that I can see which project burned the tokens.",
+          "acceptance": [
+            "Given ao worktrees (…/worktrees/<repo>/<session>) and the repo itself, when the projects view renders, then they are combined into one row named after the repo by default, and a key toggles showing worktrees separately",
+            "Given a long project path, when it renders, then the name shown is the repo name (or the path shortened from the left with …), so no two rows look identical",
+            "Given the selected window, when the view renders, then each row shows tokens, a per-harness share, est. cost (n/a for unpriced, * when partial) and cache %",
+            "Given no usage in the window, when the view renders, then an empty state says so and suggests a wider window",
+            "Given the clutter audit, when the PR is opened, then it lists the removed or merged columns",
+            "Given the view's golden-frame tests, when cargo test runs, then rendered frames at 80x24, 60x24 and the declared minimum size (NO_COLOR, fixed fixture data and a fixed clock) match the committed snapshots"
+          ],
+          "priority": "P0",
+          "size": "M",
+          "notes": "Boundary: src/tui/projects.rs and the TUI grouping helper. The rollup is TUI-only: 'toktop projects --json' stays unchanged (open question for Kogaa). Defines the repo-rollup grouping that sessions-redesign consumes. Consumes tui-chrome styles and golden harness.",
+          "dependsOn": ["tui-chrome"]
+        },
+        {
+          "id": "sessions-redesign",
+          "title": "Sessions view for a rolled-up project",
+          "story": "As the fleet operator, I want to open a project and see its sessions across all its worktrees with time, harness, model, tokens and cost, so that I can find the session that burned the tokens.",
+          "acceptance": [
+            "Given a rolled-up repo row, when I press Enter, then the sessions view lists sessions from the repo and all its worktrees, newest first, with start time, harness, model, tokens, cost and cache %",
+            "Given a session id or name longer than its column, when it renders, then it is shortened with … and the full value appears in a details line for the selected row",
+            "Given the sessions view, when I press q or Esc, then I return to projects with the same row selected",
+            "Given the view's golden-frame tests, when cargo test runs, then rendered frames at 80x24, 60x24 and the declared minimum size (NO_COLOR, fixed fixture data and a fixed clock) match the committed snapshots"
+          ],
+          "priority": "P1",
+          "size": "S",
+          "notes": "Boundary: src/tui/sessions.rs. Consumes the repo-rollup grouping from projects-redesign and the existing usage_by_session_* aggregation.",
+          "dependsOn": ["projects-redesign"]
+        },
+        {
+          "id": "headroom-redesign",
+          "title": "Headroom view built on real quota",
+          "story": "As the fleet operator, I want the headroom view to show each harness's real 5h and weekly quota next to its fleet-route state, so that I can see where routing has room and fix wrong marks.",
+          "acceptance": [
+            "Given quota snapshots, when the headroom view renders, then each harness/group shows both windows as gauge rows plus its fleet-route state (ok/exhausted) side by side",
+            "Given fleet-models.json has no limits, when the view renders, then one line says limits aren't configured and the per-row 'no limit' text and the all-n/a calibration column are gone",
+            "Given fleet-models.json does set a limit for a harness, when the view renders, then that output-token meter still shows for it",
+            "Given fleet-route says exhausted but quota shows room (or the reverse), when the view renders, then the row is flagged as a mismatch",
+            "Given the m key, when I select a row, then the existing ok/exhausted toggle through fleet-route mark still works",
+            "Given the view's golden-frame tests, when cargo test runs, then rendered frames at 80x24, 60x24 and the declared minimum size (NO_COLOR, fixed fixture data and a fixed clock) match the committed snapshots"
+          ],
+          "priority": "P0",
+          "size": "M",
+          "notes": "Boundary: src/tui/headroom.rs (rewrite). Consumes QuotaSnapshot (quota-claude) and the gauge-row widget from tui-chrome; the 0% suggestion text is exhausted-suggest's. Keeps src/fleet readers unchanged.",
+          "dependsOn": ["tui-chrome", "quota-claude"]
+        },
+        {
+          "id": "route-redesign",
+          "title": "Route view that fits and explains the fallback chain",
+          "story": "As the fleet operator, I want the route view to show each role's pick and fallbacks without cut-off text, so that I understand why fleet-route would pick a model.",
+          "acceptance": [
+            "Given the route view at 80 or 60 columns, when it renders, then each role shows its pick and effort in full, and the fallback chain is shortened to '+N more' instead of being cut mid-word",
+            "Given a selected role, when I press Enter, then a details pane lists the full fallback chain and the skipped models with the reason (exhausted, not allowed)",
+            "Given exhausted models in a chain, when they render, then they use the exhausted style and symbol",
+            "Given the view's golden-frame tests, when cargo test runs, then rendered frames at 80x24, 60x24 and the declared minimum size (NO_COLOR, fixed fixture data and a fixed clock) match the committed snapshots"
+          ],
+          "priority": "P1",
+          "size": "S",
+          "notes": "Boundary: src/tui/route.rs. Consumes RoutePreview unchanged and tui-chrome styles.",
+          "dependsOn": ["tui-chrome"]
+        },
+        {
+          "id": "models-view",
+          "title": "Per-model breakdown for a harness",
+          "story": "As the fleet operator, I want to open a harness from the home screen and see its models with tokens, cost and cache %, so that I keep the detail the old overview had without it cluttering the home screen.",
+          "acceptance": [
+            "Given the home screen, when I select a harness row and press Enter, then a models view lists that harness's models for the selected window with input, output, est. cost and cache %",
+            "Given a long model name, when it renders at 60 columns, then it is shortened with … and the numbers stay aligned",
+            "Given a harness with no usage in the window, when I open it, then an empty state says so",
+            "Given the view's golden-frame tests, when cargo test runs, then rendered frames at 80x24, 60x24 and the declared minimum size (NO_COLOR, fixed fixture data and a fixed clock) match the committed snapshots"
+          ],
+          "priority": "P1",
+          "size": "S",
+          "notes": "Boundary: a new src/tui/models.rs view. Reuses the per-model aggregation and pricing the old overview and the summary CLI use. Entry point is cockpit-home's harness rows.",
+          "dependsOn": ["cockpit-home"]
         }
       ]
     }

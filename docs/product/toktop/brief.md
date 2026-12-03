@@ -59,3 +59,67 @@ Decided constraints:
 
 ## Sources
 Earlier discovery (Stages 1–3: users, market and technical explorer briefs), plus the files listed above in `dotagents`.
+
+---
+
+## Redesign (v2): quota cockpit
+
+Discovery and decisions on 2026-12-02 (users, market and technical explorer briefs).
+
+### Problem
+Kogaa's verdict on the v1 dashboard: "this rust tui is horrible" and "it doesn't show me how much usage I have left and the percentage". Audit at 80x24:
+- The home screen is a table of raw token counts with no cost, cache % or % left, and about half of it is empty.
+- Headroom shows "no limit" on every row, because `fleet-models.json` limits are null, and its columns are cut off.
+- Projects show absolute paths cut at the right, so worktree rows look identical.
+- Route columns are cut off.
+
+Kogaa confirmed that all four problems apply (looks, missing information, navigation) and in every view.
+
+### What we learned
+- Claude Code: `claude -p "/usage"` costs 0 turns and $0, takes about 2.3 s, and refreshes `~/.claude.json` `cachedUsageUtilization`, which holds structured 5h and weekly percent and `resets_at`. The format is undocumented.
+- agy: `agy -p "/quota" --output-format json` costs 0 turns and takes about 2.9 s. It returns `command.data.groups[].buckets[]` with `window` (5h/weekly), `remaining_fraction`, `reset_time` and `disabled`. agy keeps no local copy.
+- OpenCode has no quota command. Its DB stores z.ai 429 errors whose body holds the reset time, which gives an offline "exhausted until".
+- Tools people like (tokscale, ccstatus) lead with one line per window: bar, % left, resets in. Token tables as the first screen and guessed limits are the common complaints. No tool combines quota left, fleet routing and three harnesses.
+- ratatui 0.29 already has Gauge, LineGauge, Sparkline, Chart and Tabs, so no upgrade is needed.
+
+### Chosen direction: A, quota cockpit, plus a later `toktop status` one-liner
+The home screen shows a gauge row per harness/group and window (% left, resets in, ok/warn/exhausted), a cost/cache/tokens strip for the selected window, and the route pick. Every other view is redone on one shared look with a 60-column floor. We chose it because it answers both complaints on the first screen and keeps toktop's fleet-aware edge. We rejected a btop-style grid (biggest effort, and risks the density Kogaa dislikes) and fix-in-place on its own (it doesn't show what's left).
+
+Decisions (Kogaa, 2026-12-02):
+- Quota data: toktop runs `claude -p /usage` (then reads `~/.claude.json`) and `agy -p /quota` in the background every 5 min, with a 10 s timeout and no stdin. It keeps the last good result with an as-of time and stale marker, and `--offline` turns this off. OpenCode gets "exhausted until" offline from its rate-limit errors. The tech lead records this as ADR 0004, which amends the "no network" rule: toktop itself still makes no network calls.
+- Both 5h and weekly windows are shown for every harness/group.
+- At 0% left toktop shows the state and suggests `fleet-route mark` with one key. It never marks automatically.
+- Supports a 60-column tmux split.
+- Projects combine ao worktrees into their repo by default.
+
+### Outcomes
+1. From the home screen at 80x24, Kogaa reads % left and the reset time for every Claude Code and agy window in under 2 s, and stops opening `/usage` and agy `/quota` for 2 straight weeks.
+2. Every quota % matches the vendor's own `/usage` or `/quota` from the same fetch, and is never shown without its as-of time.
+3. Every view passes the tui-design clutter audit and renders with no cut-off headers or states at 80x24 and in a 60-column split, guarded by golden-frame tests in CI.
+
+### Scope (epics)
+- **quota-left**: See how much quota I have left in every harness (ADR 0004, Claude/agy/OpenCode quota, cockpit home, 0% mark suggestion, `toktop status`).
+- **dashboard-redesign**: A dashboard that reads well in every view (shared look and 60-column floor, projects, sessions, headroom, route, per-model view).
+
+### Out of scope (kept for later)
+- Burn-rate projection ("limit at ~HH:MM") and sparklines
+- OpenCode % left (no source), agy `/credits`
+- Marking fleet-route exhausted automatically
+- Mouse support and the ratatui 0.30 upgrade
+- Rolling worktrees up in `toktop projects --json` (TUI only for now)
+
+### Assumptions and how they're tested
+| Assumption | Test |
+|---|---|
+| The vendor quota formats stay parseable | Fixture tests per format, tolerant parsing, an "unknown" state instead of fake numbers |
+| Spawning claude/agy never stalls the dashboard | Background thread, 10 s timeout with kill, closed stdin. Golden test of the stale/error row |
+| Polling every 5 min is harmless to vendor rate limits | A cached snapshot shared across instances means at most one fetch per 5 min. Watch for errors in the first week |
+| The redesign fixes "horrible" | Kogaa reviews the golden frames at 80x24 and 60 columns in each PR |
+
+### Open questions
+- Which `fleet-route mark` key matches each agy quota group (developer verifies in `exhausted-suggest`)
+- The time zone of z.ai's reset text in OpenCode errors (developer verifies)
+- Whether `toktop projects --json` should also roll up worktrees (Kogaa)
+
+### Sources
+tokscale (github.com/junhoyeo/tokscale), ccstatus (docs.rs/crate/ccstatus), Claude-Code-Usage-Monitor (github.com/Maciek-roboblog/Claude-Code-Usage-Monitor), ccusage (github.com/ryoppippi/ccusage), ratatui 0.29 widgets (docs.rs/ratatui/0.29.0), the tui-design skill (exemplar apps, visual patterns, clutter audit). Technical checks were run on this machine on 2026-12-02.
