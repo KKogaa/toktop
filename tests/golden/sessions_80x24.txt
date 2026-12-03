@@ -1,4 +1,4 @@
- toktop sessions: /work/big                               5h  24h  7d  30d  all
+ toktop sessions: big                                     5h  24h  7d  30d  all
 
   start            harness     model                            tokens est. cost
 > 2026-01-19 20:00 claude-code claude-opus-5-5                  400.0k     $2.58

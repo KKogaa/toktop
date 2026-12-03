@@ -6,8 +6,8 @@ use ratatui::Terminal;
 use toktop::fleet::FleetPaths;
 use toktop::sources::{CollectedSource, Harness, Roots, Status};
 use toktop::tui::projects::{
-    agy_unattributed_share, format_agy_unattributed_share, format_cost, format_harness_split,
-    AgyUnattributedShare,
+    agy_unattributed_share, format_agy_unattributed_share, format_cache, format_cost, format_share,
+    shorten_left, AgyUnattributedShare,
 };
 use toktop::tui::{self, action_for, Action, App, Outcome, View};
 use toktop::usage::{
@@ -151,10 +151,7 @@ fn usage_by_project_sorts_descending_with_harness_split_and_cost() {
     assert_eq!(big.harnesses[1].totals.total(), 500_000);
     assert!((big.cost_usd.unwrap() - 5.50).abs() < 1e-6);
     assert!(big.unpriced_models.is_empty());
-    assert_eq!(
-        format_harness_split(&big.harnesses),
-        "claude-code 1.0M, opencode 500.0k"
-    );
+    assert_eq!(format_share(big), "cc 67 oc 33");
     assert_eq!(format_cost(big), "$5.50");
 
     let mixed = &projects[1];
@@ -340,17 +337,18 @@ fn projects_view_renders_sorted_projects_with_harness_split_and_cost() {
         "toktop projects",
         "project",
         "tokens",
-        "harnesses",
-        "est. cost",
-        "/work/toktop",
+        "share %",
+        "cost",
+        "cache",
+        "toktop",
         "1.5M",
-        "claude-code 1.0M, opencode 500.0k",
+        "cc 67 oc 33",
         "$5.50",
         "unattributed",
         "500.0k",
-        "agy 500.0k",
+        "agy 100",
         "n/a",
-        "/work/other",
+        "other",
         "200.0k",
         "$0.60",
         "n/a = unpriced",
@@ -358,9 +356,10 @@ fn projects_view_renders_sorted_projects_with_harness_split_and_cost() {
         assert!(out.contains(expected), "{expected:?} missing:\n{out}");
     }
 
-    let pos_toktop = out.find("/work/toktop").unwrap();
-    let pos_unattr = out.find("unattributed").unwrap();
-    let pos_other = out.find("/work/other").unwrap();
+    assert!(!out.contains("/work/"), "full paths leaked:\n{out}");
+    let pos_toktop = out.find("toktop  ").unwrap();
+    let pos_unattr = out.find("unattributed ").unwrap();
+    let pos_other = out.find("other").unwrap();
     assert!(
         pos_toktop < pos_unattr && pos_unattr < pos_other,
         "projects not in descending token order:\n{out}"
@@ -368,8 +367,8 @@ fn projects_view_renders_sorted_projects_with_harness_split_and_cost() {
 
     let min_out = screen(tui::MIN_WIDTH, tui::MIN_HEIGHT, &app, &roots);
     assert!(!min_out.contains("terminal too small"), "{min_out}");
-    assert!(min_out.contains("/work/toktop"), "{min_out}");
-    assert!(min_out.contains("est. cost"), "{min_out}");
+    assert!(min_out.contains("toktop"), "{min_out}");
+    assert!(min_out.contains("cache"), "{min_out}");
 }
 
 #[test]
@@ -417,9 +416,9 @@ fn projects_view_renders_empty_state_for_empty_window_and_loading() {
         empty_window.contains("No project usage in 5h."),
         "{empty_window}"
     );
-    assert!(empty_window.contains("Switch windows"), "{empty_window}");
+    assert!(empty_window.contains("wider window"), "{empty_window}");
     assert!(
-        !empty_window.contains("est. cost"),
+        !empty_window.contains("cache"),
         "table header shown in empty state:\n{empty_window}"
     );
 
@@ -439,7 +438,7 @@ fn projects_view_renders_empty_state_for_empty_window_and_loading() {
         &roots,
     );
     assert!(no_data.contains("No project usage found."), "{no_data}");
-    assert!(!no_data.contains("est. cost"), "{no_data}");
+    assert!(!no_data.contains("cache"), "{no_data}");
 }
 
 #[test]
@@ -663,4 +662,112 @@ fn projects_view_displays_unattributed_share_of_agy_tokens() {
         !out_claude_only.contains("agy unattributed:"),
         "unexpected agy unattributed line without agy tokens:\n{out_claude_only}"
     );
+}
+
+const WT: &str = "/home/u/.ao/data/worktrees/toktop/toktop-7";
+
+fn worktree_app(grouping_key: Option<KeyCode>) -> App {
+    let mut a = event(
+        Harness::ClaudeCode,
+        "/work/toktop",
+        "claude-sonnet-4",
+        1,
+        1_000,
+    );
+    a.session = "main".to_owned();
+    let mut b = event(Harness::ClaudeCode, WT, "claude-sonnet-4", 2, 2_000);
+    b.session = "wt".to_owned();
+    let mut app = App {
+        view: View::Projects,
+        window: Window::H24,
+        collected: Some(vec![source(Harness::ClaudeCode, Status::Found, vec![a, b])]),
+        ..App::default()
+    };
+    if let Some(key) = grouping_key {
+        app.handle_key_at(key, now());
+    }
+    app
+}
+
+#[test]
+fn worktrees_roll_up_into_their_repo_and_w_toggles_separate_rows() {
+    use toktop::usage::{project_group, worktree_repo, ProjectGrouping};
+    assert_eq!(worktree_repo(WT), Some("toktop"));
+    assert_eq!(worktree_repo("/work/toktop"), None);
+    assert_eq!(project_group(WT, ProjectGrouping::Repo), "toktop");
+    assert_eq!(
+        project_group("/work/toktop/", ProjectGrouping::Repo),
+        "toktop"
+    );
+    assert_eq!(
+        project_group("unattributed", ProjectGrouping::Repo),
+        "unattributed"
+    );
+    assert_eq!(project_group(WT, ProjectGrouping::Worktrees), WT);
+
+    let roots = Roots {
+        home: PathBuf::from("/synthetic-home"),
+    };
+    let rolled = screen(80, 14, &worktree_app(None), &roots);
+    assert!(
+        rolled.contains("3000"),
+        "one combined row expected:\n{rolled}"
+    );
+    assert_eq!(rolled.matches("toktop  ").count(), 1, "{rolled}");
+    assert!(!rolled.contains("toktop-7"), "{rolled}");
+
+    let separate = screen(80, 14, &worktree_app(Some(KeyCode::Char('w'))), &roots);
+    assert!(separate.contains("projects (worktrees)"), "{separate}");
+    assert!(separate.contains("toktop/toktop-7"), "{separate}");
+    assert!(separate.contains("2000"), "{separate}");
+    assert!(separate.contains("1000"), "{separate}");
+}
+
+#[test]
+fn repo_drilldown_lists_sessions_of_its_worktrees() {
+    let mut app = worktree_app(None);
+    app.handle_key_at(KeyCode::Enter, now());
+    let roots = Roots {
+        home: PathBuf::from("/synthetic-home"),
+    };
+    let out = screen(80, 14, &app, &roots);
+    assert!(out.contains("sessions: toktop"), "{out}");
+    assert!(out.contains("2000") && out.contains("1000"), "{out}");
+}
+
+#[test]
+fn shorten_left_keeps_the_tail_and_cache_is_na_without_prompt_tokens() {
+    assert_eq!(shorten_left("abcdef", 6), "abcdef");
+    assert_eq!(shorten_left("abcdef", 4), "…def");
+    let none = usage_by_project(&[event_with_totals(
+        Harness::ClaudeCode,
+        "/w/a",
+        "claude-sonnet-4",
+        1,
+        UsageTotals {
+            output: 10,
+            ..UsageTotals::default()
+        },
+    )]);
+    assert_eq!(format_cache(&none[0]), "n/a");
+    let cc = usage_by_project(&[event_with_totals(
+        Harness::ClaudeCode,
+        "/w/a",
+        "claude-sonnet-4",
+        1,
+        UsageTotals {
+            input: 25,
+            cache_read: 75,
+            ..UsageTotals::default()
+        },
+    )]);
+    assert_eq!(format_cache(&cc[0]), "75%");
+}
+
+#[test]
+fn same_named_repos_in_separate_rows_stay_distinguishable() {
+    let a = event(Harness::ClaudeCode, "/one/app", "claude-sonnet-4", 1, 100);
+    let b = event(Harness::ClaudeCode, "/two/app", "claude-sonnet-4", 1, 90);
+    let names = toktop::tui::projects::display_names(&[&a.project, &b.project], 30);
+    assert_eq!(names, ["/one/app", "/two/app"]);
 }

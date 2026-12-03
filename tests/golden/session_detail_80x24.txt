@@ -1,4 +1,4 @@
- toktop session: /work/solo                               5h  24h  7d  30d  all
+ toktop session: solo                                     5h  24h  7d  30d  all
 
 session   s-3
 start     2026-01-19 22:00

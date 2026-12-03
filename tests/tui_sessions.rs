@@ -489,8 +489,10 @@ fn sessions_view_uses_pricing_toml_overrides() {
 
     let state = ProjectsState {
         selected_project: Some("/work/agy-only".to_owned()),
+        grouping: toktop::usage::ProjectGrouping::Worktrees,
         drilldown: Some(ProjectDrilldown {
             project: "/work/agy-only".to_owned(),
+            grouping: toktop::usage::ProjectGrouping::Worktrees,
             selected_session: None,
             detail_session: None,
         }),

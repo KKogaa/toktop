@@ -27,7 +27,7 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/cli.rs` — clap commands and text/JSON report output.
 - `src/tui/` — ratatui dashboard, one file per view (`home.rs` quota cockpit = default view, fed by `App.quota` from the `Refresher`; `overview.rs` per-model token table, reached with `t`, `projects.rs`, `sessions.rs`, `headroom.rs`, `route.rs`)
   plus `chrome.rs` (shared header with window tabs, footer key strip that drops low-rank keys first), `theme.rs` (semantic `Tone` styles, no colour literals in views, `NO_COLOR` aware), `widgets.rs` (pure `gauge_line`), `help.rs` (overlay built from `KEYMAP`) and `refresh.rs` (background per-harness refresh collector and stale-marker merge); `mod.rs`
-  holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `t` tokens, `j`/`k`/`Up`/`Down` select, `Enter` drill into sessions/details, `h` headroom, `r` route preview, `?` help overlay (Esc/`?` closes), `q`/Esc
+  holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `w` worktrees apart/rolled up (projects), `t` tokens, `j`/`k`/`Up`/`Down` select, `Enter` drill into sessions/details, `h` headroom, `r` route preview, `?` help overlay (Esc/`?` closes), `q`/Esc
   back or quit), the minimum-size check and the loop, which collects on a background thread (start, window
   key, every `--interval` seconds, default 2 s).
 - `src/fleet/` — read-only fleet-route readers: `models.rs` (fleet-models.json, pools, globs, roles),
@@ -41,6 +41,7 @@ clippy, test and release build on every PR and on pushes to `main`.
   source once; `CollectedSource::status_for_window` filters the collected events per window).
 - `src/usage.rs` — `UsageEvent` type, per-model total aggregation, per-project and per-session
   (`usage_by_session_*`, reusable by the TUI) aggregation, `Window` (5h/24h/7d/30d/all),
+  `ProjectGrouping`/`project_group`/`worktree_repo` (repo rollup of ao worktrees, TUI-only; `projects --json` stays per path, reused by session grouping),
   window filtering and a small RFC3339 timestamp parser (no date crate, keeps MSRV 1.81).
 - `src/quota/` — quota left (ADR 0004). `QuotaSnapshot` is the shared contract; a provider implements
   `QuotaProvider` (`claude.rs`; agy and OpenCode add theirs). `QuotaEngine` fetches what is due,

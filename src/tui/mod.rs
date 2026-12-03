@@ -56,6 +56,7 @@ pub enum Action {
     ToggleTokens,
     ToggleHeadroom,
     ToggleProjects,
+    ToggleWorktrees,
     ToggleRoute,
     ToggleHelp,
     SelectWindow(Window),
@@ -111,6 +112,13 @@ pub const KEYMAP: &[KeyGroup] = &[
         help: "toggle the usage per project view",
         rank: 3,
         bindings: &[(KeyCode::Char('p'), Action::ToggleProjects)],
+    },
+    KeyGroup {
+        label: "w",
+        short: "",
+        help: "projects: show worktrees as separate rows or rolled up into their repo",
+        rank: 2,
+        bindings: &[(KeyCode::Char('w'), Action::ToggleWorktrees)],
     },
     KeyGroup {
         label: "j/k",
@@ -357,6 +365,12 @@ impl App {
                 } else {
                     View::Projects
                 };
+                return Outcome::Continue;
+            }
+            Action::ToggleWorktrees => {
+                if self.view == View::Projects {
+                    self.projects.toggle_grouping();
+                }
                 return Outcome::Continue;
             }
             Action::ToggleRoute => {

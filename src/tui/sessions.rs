@@ -12,7 +12,7 @@ use crate::pricing::Prices;
 use crate::sources::{CollectedSource, Harness};
 use crate::tui::overview::format_tokens;
 use crate::tui::projects::ProjectDrilldown;
-use crate::usage::{usage_by_session_in_window_with_prices, SessionUsage, Window};
+use crate::usage::{usage_by_session_in_window_grouped, SessionUsage, Window};
 
 const LIST_KEYS: &[Key] = &[
     Key::new("Esc", "back", 0),
@@ -94,7 +94,14 @@ pub fn render_with_pricing(
 ) {
     let (prices, notice) = Prices::load_or_builtin(pricing_path);
     let sessions = collected.map(|c| {
-        usage_by_session_in_window_with_prices(c, window, now_ms, Some(&drilldown.project), &prices)
+        usage_by_session_in_window_grouped(
+            c,
+            window,
+            now_ms,
+            Some(&drilldown.project),
+            drilldown.grouping,
+            &prices,
+        )
     });
 
     let direct_session = sessions.as_deref().and_then(|list| {
