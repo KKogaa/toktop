@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use crate::cache::{hit_ratio, model_saved_usd, saved_usd, CacheFields};
+use crate::fleet::{FleetPaths, Headroom, ModelHeadroomReport};
 use crate::pricing::{config_path, CostEstimate, Prices};
 use crate::sources::{self, Harness, ModelUsage, Roots, SourceStatus, Status};
 use crate::usage::{event_in_window, now_ms, UsageEvent, UsageTotals, Window};
@@ -48,6 +49,11 @@ pub struct Summary {
     pub window: Window,
     pub harnesses: Vec<SourceStatus>,
     pub windows: Vec<WindowSummary>,
+    /// Per-model headroom and routing state from `fleet-models.json` and `fleet-route.json`,
+    /// or `None` when `fleet-models.json` could not be read.
+    pub headroom: Option<Vec<ModelHeadroomReport>>,
+    /// Non-fatal errors encountered while reading fleet configuration or state.
+    pub warnings: Vec<String>,
 }
 
 pub fn summary(roots: &Roots) -> Summary {
@@ -56,7 +62,20 @@ pub fn summary(roots: &Roots) -> Summary {
 
 /// Build the report as of `now_ms`, for one window or, with `None`, every window.
 pub fn summary_at(roots: &Roots, window: Option<Window>, now_ms: i64) -> Summary {
+    summary_with_fleet(roots, window, now_ms, &FleetPaths::from_env(roots))
+}
+
+/// Build the report as of `now_ms` using explicit fleet-route paths (for deterministic tests).
+pub fn summary_with_fleet(
+    roots: &Roots,
+    window: Option<Window>,
+    now_ms: i64,
+    fleet_paths: &FleetPaths,
+) -> Summary {
     let collected = sources::collect(roots);
+    let fleet = Headroom::load(fleet_paths, now_ms);
+    let headroom = fleet.report(&collected, window, now_ms);
+    let warnings = fleet.notices;
     let selected: &[Window] = match &window {
         Some(w) => std::slice::from_ref(w),
         None => &Window::ALL,
@@ -88,6 +107,8 @@ pub fn summary_at(roots: &Roots, window: Option<Window>, now_ms: i64) -> Summary
             .map(|src| src.status_for_window(harness_window, now_ms))
             .collect(),
         windows,
+        headroom,
+        warnings,
     }
 }
 
