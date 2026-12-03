@@ -167,7 +167,7 @@ fn unsupported_schema_row_carries_its_hint() {
 fn window_keys_switch_and_cycle_the_window() {
     let mut app = App::default();
     assert_eq!(app.window, Window::H24);
-    assert_eq!(app.view, View::Overview);
+    assert_eq!(app.view, View::Home);
 
     let expected = [
         Window::H5,
@@ -207,7 +207,7 @@ fn window_key_in_headroom_changes_the_window_and_stays_there() {
     assert_eq!((app.view, app.window), (View::Headroom, Window::D30));
     app.apply(Action::ToggleHeadroom);
     app.apply(Action::SelectWindow(Window::H5));
-    assert_eq!((app.view, app.window), (View::Overview, Window::H5));
+    assert_eq!((app.view, app.window), (View::Home, Window::H5));
     assert_eq!(app.apply(Action::Quit), Outcome::Quit);
     assert_eq!(action_for(KeyCode::Esc), Some(Action::Quit));
     assert_eq!(action_for(KeyCode::Char('x')), None);
@@ -221,7 +221,7 @@ fn keymap_binds_each_key_once() {
     }
     assert_eq!(
         tui::key_hint(),
-        "1-5 window  [ ] cycle  p projects  h headroom  r route  ? help  q quit"
+        "1-5 window  [ ] cycle  p projects  t tokens  h headroom  r route  ? help  q quit"
     );
 }
 
@@ -264,6 +264,7 @@ fn dashboard_renders_the_table_for_the_selected_window() {
         home: PathBuf::from("/synthetic-home"),
     };
     let app = App {
+        view: View::Overview,
         collected: Some(sample()),
         ..App::default()
     };
@@ -316,6 +317,7 @@ fn small_terminal_shows_only_the_resize_hint() {
         home: PathBuf::from("/synthetic-home"),
     };
     let app = App {
+        view: View::Overview,
         collected: Some(sample()),
         ..App::default()
     };

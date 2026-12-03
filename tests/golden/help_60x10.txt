@@ -4,7 +4,7 @@
 │p      toggle the usage per project view                  │
 │j/k    move selection up / down in projects, sessions or h│
 │Enter  open selected project's sessions or session details│
+│t      toggle the per-model token table                   │
 │h      toggle the fleet-route headroom view               │
 │m      toggle selected model exhausted / ok in headroom   │
-│r      toggle the fleet-route preview view                │
 └──────────────────────────────────────────────────────────┘

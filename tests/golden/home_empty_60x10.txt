@@ -1,0 +1,10 @@
+ toktop home                          5h  24h  7d  30d  all
+
+Nothing to show yet.
+
+Quota: asked claude and agy for /usage and /quota.
+Log in to claude and agy, then wait a moment.
+
+No usage data found. Searched:
+
+1-5 window  p projects  t tokens  ? help  q quit

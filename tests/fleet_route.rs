@@ -307,7 +307,7 @@ fn route_key_toggles_route_view_and_appears_in_help() {
     assert!(tui::key_hint().contains("r route"));
 
     let mut app = App::default();
-    assert_eq!(app.view, View::Overview);
+    assert_eq!(app.view, View::Home);
     assert_eq!(app.handle_key(KeyCode::Char('r')), Outcome::Continue);
     assert_eq!(app.view, View::Route);
     assert_eq!(app.handle_key(KeyCode::Char('h')), Outcome::Continue);
@@ -315,7 +315,7 @@ fn route_key_toggles_route_view_and_appears_in_help() {
     assert_eq!(app.handle_key(KeyCode::Char('r')), Outcome::Continue);
     assert_eq!(app.view, View::Route);
     assert_eq!(app.handle_key(KeyCode::Char('r')), Outcome::Continue);
-    assert_eq!(app.view, View::Overview);
+    assert_eq!(app.view, View::Home);
 }
 
 #[test]

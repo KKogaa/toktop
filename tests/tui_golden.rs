@@ -12,6 +12,7 @@ use crossterm::event::KeyCode;
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use toktop::fleet::FleetPaths;
+use toktop::quota::{QuotaSnapshot, QuotaWindow, WindowQuota};
 use toktop::sources::{CollectedSource, Harness, Roots, Status};
 use toktop::tui::theme::Tone;
 use toktop::tui::widgets::{gauge_line, GaugeRow};
@@ -146,6 +147,169 @@ fn overview_golden_frames() {
     check_all_sizes("overview", &app(View::Overview));
 }
 
+const HOUR_MS: i64 = 3_600_000;
+
+fn window_quota(window: QuotaWindow, used: Option<f64>, resets_in_ms: Option<i64>) -> WindowQuota {
+    WindowQuota {
+        window,
+        used_pct: used,
+        resets_at_ms: resets_in_ms.map(|d| now() + d),
+        disabled: false,
+    }
+}
+
+fn snapshot(
+    harness: Harness,
+    group: &str,
+    windows: Vec<WindowQuota>,
+    fetched_ago_ms: Option<i64>,
+) -> QuotaSnapshot {
+    QuotaSnapshot {
+        harness,
+        group: group.to_owned(),
+        windows,
+        fetched_at_ms: fetched_ago_ms.map(|d| now() - d),
+        source: "fixture".to_owned(),
+        stale: false,
+        error: None,
+    }
+}
+
+/// Claude warn on the weekly window, agy gemini exhausted on 5h, agy claude fresh.
+fn quota() -> Vec<QuotaSnapshot> {
+    vec![
+        snapshot(
+            Harness::ClaudeCode,
+            "default",
+            vec![
+                window_quota(
+                    QuotaWindow::FiveHour,
+                    Some(38.0),
+                    Some(2 * HOUR_MS + 13 * 60_000),
+                ),
+                window_quota(QuotaWindow::Weekly, Some(82.0), Some(76 * HOUR_MS)),
+            ],
+            Some(60_000),
+        ),
+        snapshot(
+            Harness::Agy,
+            "gemini",
+            vec![
+                window_quota(QuotaWindow::FiveHour, Some(100.0), Some(41 * 60_000)),
+                window_quota(QuotaWindow::Weekly, Some(12.0), Some(100 * HOUR_MS)),
+            ],
+            Some(60_000),
+        ),
+        snapshot(
+            Harness::Agy,
+            "claude",
+            vec![
+                window_quota(QuotaWindow::FiveHour, Some(5.0), Some(4 * HOUR_MS)),
+                window_quota(QuotaWindow::Weekly, Some(20.0), Some(90 * HOUR_MS)),
+            ],
+            Some(60_000),
+        ),
+    ]
+}
+
+fn home_app(quota: Vec<QuotaSnapshot>) -> App {
+    App {
+        quota,
+        ..app(View::Home)
+    }
+}
+
+#[test]
+fn home_golden_frames() {
+    check_all_sizes("home", &home_app(quota()));
+}
+
+#[test]
+fn home_stale_and_failed_golden_frames() {
+    let mut q = quota();
+    q[0].stale = true;
+    q[1].stale = true;
+    q[1].error = Some("agy timed out".to_owned());
+    check_all_sizes("home_stale", &home_app(q));
+}
+
+#[test]
+fn home_offline_golden_frames() {
+    let mut a = home_app(quota());
+    a.offline = true;
+    check_all_sizes("home_offline", &a);
+}
+
+#[test]
+fn home_empty_state_golden_frames() {
+    let a = App {
+        view: View::Home,
+        collected: Some(vec![
+            source(Harness::ClaudeCode, Status::NotFound, vec![]),
+            source(Harness::Agy, Status::NotFound, vec![]),
+            source(Harness::Opencode, Status::NotFound, vec![]),
+        ]),
+        quota: vec![QuotaSnapshot::unknown(
+            Harness::ClaudeCode,
+            "default",
+            "fixture",
+        )],
+        ..App::default()
+    };
+    check_all_sizes("home_empty", &a);
+}
+
+#[test]
+fn home_shows_percent_left_and_reset_for_every_window_at_60_columns() {
+    let text = frame(&home_app(quota()), 60, 24);
+    for expected in [
+        "62% left",
+        "18% left",
+        "0% left",
+        "95% left",
+        "resets 2h13m",
+        "resets 41m",
+    ] {
+        assert!(text.contains(expected), "{expected:?} missing:\n{text}");
+    }
+    for line in text.lines() {
+        assert!(line.chars().count() <= 60, "{line:?}");
+    }
+}
+
+#[test]
+fn home_states_are_told_apart_by_symbol() {
+    let text = frame(&home_app(quota()), 80, 24);
+    let symbol_of = |needle: &str| {
+        text.lines()
+            .find(|l| l.contains(needle))
+            .and_then(|l| l.trim_start().chars().next())
+            .unwrap()
+    };
+    assert_eq!(symbol_of("claude 5h"), '●');
+    assert_eq!(symbol_of("claude week"), '▲');
+    assert_eq!(symbol_of("agy gemini 5h"), '✖');
+}
+
+#[test]
+fn home_strip_follows_the_selected_window() {
+    let mut a = home_app(quota());
+    a.window = Window::H5;
+    let five = frame(&a, 80, 24);
+    assert!(five.contains("5h    cost"), "{five}");
+    a.window = Window::All;
+    assert!(frame(&a, 80, 24).contains("all   cost"));
+}
+
+#[test]
+fn t_reaches_the_token_table_and_back() {
+    let mut a = App::default();
+    a.handle_key_at(KeyCode::Char('t'), now());
+    assert_eq!(a.view, View::Overview);
+    a.handle_key_at(KeyCode::Char('t'), now());
+    assert_eq!(a.view, View::Home);
+}
+
 #[test]
 fn headroom_golden_frames() {
     check_all_sizes("headroom", &app(View::Headroom));
@@ -180,20 +344,26 @@ fn route_golden_frames() {
 
 #[test]
 fn help_overlay_golden_frames() {
-    let mut a = app(View::Overview);
+    let mut a = app(View::Home);
     a.help_open = true;
     check_all_sizes("help", &a);
 }
 
 #[test]
 fn too_small_golden_frame() {
-    let a = app(View::Overview);
+    let a = app(View::Home);
     assert_golden("too_small_59x10", &frame(&a, 59, 10));
 }
 
 #[test]
 fn every_view_header_marks_the_selected_window() {
-    for view in [View::Overview, View::Headroom, View::Projects, View::Route] {
+    for view in [
+        View::Home,
+        View::Overview,
+        View::Headroom,
+        View::Projects,
+        View::Route,
+    ] {
         for window in Window::ALL {
             let roots = roots();
             let paths = fleet_paths(&roots);
@@ -221,7 +391,7 @@ fn every_view_header_marks_the_selected_window() {
 fn layout_reflows_when_the_terminal_is_resized() {
     let roots = roots();
     let paths = fleet_paths(&roots);
-    let a = app(View::Overview);
+    let a = home_app(quota());
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal
         .draw(|f| tui::draw(f, &a, &roots, &paths, now()))

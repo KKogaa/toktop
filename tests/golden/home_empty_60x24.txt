@@ -1,0 +1,24 @@
+ toktop home                          5h  24h  7d  30d  all
+
+Nothing to show yet.
+
+Quota: asked claude and agy for /usage and /quota.
+Log in to claude and agy, then wait a moment.
+
+No usage data found. Searched:
+
+claude-code: not found
+  /synthetic-home/.claude/projects
+
+agy: not found
+  /synthetic-home/.gemini/antigravity-acp/brain
+  /synthetic-home/.gemini/antigravity-cli/brain
+
+opencode: not found
+  /synthetic-home/.local/share/opencode/opencode.db
+  /synthetic-home/.local/share/opencode/storage/message
+
+
+
+
+1-5 window  p projects  t tokens  ? help  q quit

@@ -141,7 +141,10 @@ fn new_usage_written_to_disk_appears_on_next_refresh_without_keypress() {
     let roots = Roots {
         home: home.path().to_path_buf(),
     };
-    let mut app = App::default();
+    let mut app = App {
+        view: toktop::tui::View::Overview,
+        ..App::default()
+    };
     let mut collector = Collector::new(roots.clone(), Duration::from_secs(5));
 
     let t0 = Instant::now();
@@ -180,7 +183,10 @@ fn failing_harness_shows_stale_marker_while_other_harnesses_update_and_recovers(
     let roots = Roots {
         home: PathBuf::from("/synthetic-home"),
     };
-    let mut app = App::default();
+    let mut app = App {
+        view: toktop::tui::View::Overview,
+        ..App::default()
+    };
 
     app.apply_refresh(vec![
         HarnessRefresh {
@@ -308,7 +314,10 @@ fn corrupt_opencode_db_marks_only_opencode_stale_while_claude_still_loads() {
         home: home.path().to_path_buf(),
     };
     let results = refresh::collect_all(&roots);
-    let mut app = App::default();
+    let mut app = App {
+        view: toktop::tui::View::Overview,
+        ..App::default()
+    };
     app.apply_refresh(results);
 
     assert!(app.stale.contains(&Harness::Opencode));
