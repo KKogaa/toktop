@@ -9,7 +9,7 @@ no quota yet; run without --offline and log in to claude / agy
 │p      toggle the usage per project view                                      │
 │w      projects: show worktrees as separate rows or rolled up into their repo │
 │j/k    move the selection up / down (also Up / Down)                          │
-│Enter  open the selected harness, project or session                          │
+│Enter  open the selected harness, project, session or route chain             │
 │h      toggle the fleet-route headroom view                                   │
 │m      mark exhausted: home suggestion or headroom row                        │
 │r      toggle the fleet-route preview view                                    │
