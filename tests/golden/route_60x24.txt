@@ -1,0 +1,24 @@
+ toktop route                         5h  24h  7d  30d  all
+
+role         picked                             fallbac skip
+plan         agy gemini-4-neon-high             claude- -
+implement    agy gemini-4-neon-medium           claude- -
+review       agy gemini-4-neon-high             claude- -
+scout        agy gemini-4-neon-low              claude- -
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+reloads fleet-route state on every refresh; press r to retur
+1-5 window  r back  h headroom  p projects  ? help  q quit

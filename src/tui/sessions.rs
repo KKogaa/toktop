@@ -3,7 +3,10 @@
 use std::path::Path;
 
 use ratatui::prelude::*;
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState, Wrap};
+
+use super::chrome::{self, Key};
+use super::theme::{self, Tone};
 
 use crate::pricing::Prices;
 use crate::sources::{CollectedSource, Harness};
@@ -11,8 +14,20 @@ use crate::tui::overview::format_tokens;
 use crate::tui::projects::ProjectDrilldown;
 use crate::usage::{usage_by_session_in_window_with_prices, SessionUsage, Window};
 
-const LIST_HINT: &str = " Esc back  j/k select  Enter details  1-5 window  ? help  q quit ";
-const DETAIL_HINT: &str = " Esc back  1-5 window  ? help  q quit ";
+const LIST_KEYS: &[Key] = &[
+    Key::new("Esc", "back", 0),
+    Key::new("j/k", "select", 1),
+    Key::new("Enter", "details", 1),
+    Key::new("1-5", "window", 2),
+    Key::new("?", "help", 1),
+    Key::new("q", "quit", 0),
+];
+const DETAIL_KEYS: &[Key] = &[
+    Key::new("Esc", "back", 0),
+    Key::new("1-5", "window", 2),
+    Key::new("?", "help", 1),
+    Key::new("q", "quit", 0),
+];
 
 /// Format an RFC3339 timestamp as `YYYY-MM-DD HH:MM` for compact display.
 pub fn format_start_time(timestamp: &str) -> String {
@@ -93,28 +108,13 @@ pub fn render_with_pricing(
         }
     });
 
-    let (title, hint) = if direct_session.is_some() {
-        (
-            format!(" toktop session: {} ", drilldown.project),
-            DETAIL_HINT,
-        )
+    let (title, keys) = if direct_session.is_some() {
+        (format!("session: {}", drilldown.project), DETAIL_KEYS)
     } else {
-        (
-            format!(" toktop sessions: {} ", drilldown.project),
-            LIST_HINT,
-        )
+        (format!("sessions: {}", drilldown.project), LIST_KEYS)
     };
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(title)
-        .title_bottom(hint);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    let [tabs_area, body_area] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(inner);
-    frame.render_widget(Paragraph::new(super::window_tabs(window)), tabs_area);
+    let body_area = chrome::frame(frame, area, &title, window, keys);
 
     let body_area = match notice {
         Some(notice) => {
@@ -123,7 +123,8 @@ pub fn render_with_pricing(
             let [body, notice_area] =
                 Layout::vertical([Constraint::Min(1), Constraint::Length(lines)]).areas(body_area);
             frame.render_widget(
-                Paragraph::new(Span::from(notice).yellow()).wrap(Wrap { trim: true }),
+                Paragraph::new(Span::styled(notice, theme::style(Tone::Warn)))
+                    .wrap(Wrap { trim: true }),
                 notice_area,
             );
             body
@@ -166,7 +167,7 @@ pub fn render_with_pricing(
         frame.render_widget(
             Paragraph::new(
                 Line::from("est. cost from prices; n/a = unpriced; * excludes unpriced")
-                    .dark_gray(),
+                    .style(theme::style(Tone::Muted)),
             ),
             note_area,
         );
@@ -191,9 +192,9 @@ fn sessions_table(sessions: &[SessionUsage]) -> Table<'static> {
         [
             Constraint::Length(16),
             Constraint::Length(11),
-            Constraint::Min(16),
+            Constraint::Min(8),
+            Constraint::Length(8),
             Constraint::Length(9),
-            Constraint::Length(10),
         ],
     )
     .header(
@@ -206,7 +207,7 @@ fn sessions_table(sessions: &[SessionUsage]) -> Table<'static> {
         ])
         .bold(),
     )
-    .row_highlight_style(Style::default().reversed())
+    .row_highlight_style(theme::style(Tone::Selected))
     .highlight_symbol("> ")
 }
 
@@ -264,7 +265,7 @@ fn render_detail(frame: &mut Frame, area: Rect, session: &SessionUsage) {
         frame.render_widget(
             Paragraph::new(
                 Line::from("est. cost from prices; n/a = unpriced; * excludes unpriced")
-                    .dark_gray(),
+                    .style(theme::style(Tone::Muted)),
             ),
             note_area,
         );

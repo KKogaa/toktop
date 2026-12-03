@@ -3,7 +3,10 @@
 use std::path::Path;
 
 use ratatui::prelude::*;
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState, Wrap};
+
+use super::chrome::{self, Key};
+use super::theme::{self, Tone};
 
 use crate::pricing::{config_path, Prices};
 use crate::sources::{CollectedSource, Harness, Roots};
@@ -14,7 +17,14 @@ use crate::usage::{
     usage_by_session_in_window_with_prices, ProjectHarnessUsage, ProjectUsage, Window,
 };
 
-const PROJECTS_HINT: &str = " j/k select  Enter sessions  1-5 window  ? help  q quit ";
+const PROJECTS_KEYS: &[Key] = &[
+    Key::new("j/k", "select", 1),
+    Key::new("Enter", "sessions", 1),
+    Key::new("1-5", "window", 2),
+    Key::new("p", "back", 3),
+    Key::new("?", "help", 1),
+    Key::new("q", "quit", 0),
+];
 
 /// Selection and drill-down state for the projects view.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -316,16 +326,7 @@ pub fn render_state_with_pricing(
         return;
     }
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(" toktop projects ")
-        .title_bottom(PROJECTS_HINT);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    let [tabs_area, body_area] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(inner);
-    frame.render_widget(Paragraph::new(super::window_tabs(window)), tabs_area);
+    let body_area = chrome::frame(frame, area, "projects", window, PROJECTS_KEYS);
 
     let (prices, notice) = Prices::load_or_builtin(pricing_path);
     let body_area = match notice {
@@ -335,7 +336,8 @@ pub fn render_state_with_pricing(
             let [body, notice_area] =
                 Layout::vertical([Constraint::Min(1), Constraint::Length(lines)]).areas(body_area);
             frame.render_widget(
-                Paragraph::new(Span::from(notice).yellow()).wrap(Wrap { trim: true }),
+                Paragraph::new(Span::styled(notice, theme::style(Tone::Warn)))
+                    .wrap(Wrap { trim: true }),
                 notice_area,
             );
             body
@@ -362,15 +364,15 @@ pub fn render_state_with_pricing(
             if let Some(share) = agy_unattributed_share(&projects) {
                 let line = Line::from(format_agy_unattributed_share(&share));
                 footer_lines.push(if share.percent() > 20.0 {
-                    line.yellow()
+                    line.style(theme::style(Tone::Warn))
                 } else {
-                    line.dark_gray()
+                    line.style(theme::style(Tone::Muted))
                 });
             }
             if projects.iter().any(|p| !p.unpriced_models.is_empty()) {
                 footer_lines.push(
                     Line::from("est. cost from prices; n/a = unpriced; * excludes unpriced")
-                        .dark_gray(),
+                        .style(theme::style(Tone::Muted)),
                 );
             }
             let footer_height = footer_lines.len() as u16;
@@ -415,6 +417,6 @@ fn table(projects: &[ProjectUsage]) -> Table<'static> {
         ])
         .bold(),
     )
-    .row_highlight_style(Style::default().reversed())
+    .row_highlight_style(theme::style(Tone::Selected))
     .highlight_symbol("> ")
 }

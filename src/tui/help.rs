@@ -22,7 +22,10 @@ pub fn lines() -> Vec<Line<'static>> {
 pub fn render(frame: &mut Frame, area: Rect) {
     let mut text = lines();
     text.push(Line::default());
-    text.push(Line::from("Esc or ? closes this help").dim());
+    text.push(
+        Line::from("Esc or ? closes this help")
+            .style(super::theme::style(super::theme::Tone::Muted)),
+    );
     let width = text
         .iter()
         .map(Line::width)
