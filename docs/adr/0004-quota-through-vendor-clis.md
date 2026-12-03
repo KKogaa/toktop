@@ -17,7 +17,7 @@ were written before quota was in scope. Technical discovery on this machine (202
 |---|---|---|---|---|
 | Claude Code | `claude -p "/usage"` | 0 turns, $0 | ~2.3 s | Rewrites `~/.claude.json`; key `cachedUsageUtilization` holds the 5h and weekly percent and `resets_at`, plus `fetchedAtMs`. Undocumented format. |
 | Antigravity | `agy -p "/quota" --output-format json` | 0 turns | ~2.9 s | stdout: `command.data.groups[].buckets[]` with `window` (5h/weekly), `remaining_fraction`, `reset_time`, `disabled`. No local copy. |
-| OpenCode | none | | | No quota command. Its DB holds z.ai 429 errors whose body gives the reset time, read offline under ADR 0002. |
+| OpenCode | none | | | No quota command. Its DB holds z.ai 429 errors whose body gives the reset time, read offline under ADR 0002. The reset text (`... will reset at 2026-12-01 15:00:39`) is z.ai local time, UTC+8: the same error's `x-log-id` header holds the local stamp while `date` is GMT. |
 
 Both commands talk to the vendor with the user's own login. toktop would only start them.
 
