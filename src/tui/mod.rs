@@ -9,7 +9,7 @@ use ratatui::layout::Flex;
 use ratatui::prelude::*;
 use ratatui::widgets::{Paragraph, Wrap};
 
-use crate::fleet::{FleetPaths, Headroom};
+use crate::fleet::{FleetPaths, Headroom, MarkRunner, SystemMarkRunner};
 use crate::sources::{CollectedSource, Harness, Roots};
 use crate::usage::{now_ms, Window};
 
@@ -52,6 +52,7 @@ pub enum Action {
     MoveUp,
     MoveDown,
     Select,
+    ToggleMark,
 }
 
 /// A group of keys shown as one entry in the header hint (and a future help overlay).
@@ -97,7 +98,7 @@ pub const KEYMAP: &[KeyGroup] = &[
     KeyGroup {
         label: "j/k",
         short: "",
-        help: "move selection up / down in projects or sessions (also Up / Down)",
+        help: "move selection up / down in projects, sessions or headroom (also Up / Down)",
         bindings: &[
             (KeyCode::Char('k'), Action::MoveUp),
             (KeyCode::Up, Action::MoveUp),
@@ -116,6 +117,12 @@ pub const KEYMAP: &[KeyGroup] = &[
         short: "headroom",
         help: "toggle the fleet-route headroom view",
         bindings: &[(KeyCode::Char('h'), Action::ToggleHeadroom)],
+    },
+    KeyGroup {
+        label: "m",
+        short: "",
+        help: "toggle selected model exhausted / ok in headroom",
+        bindings: &[(KeyCode::Char('m'), Action::ToggleMark)],
     },
     KeyGroup {
         label: "?",
@@ -165,6 +172,8 @@ pub struct App {
     pub help_open: bool,
     /// Selection and session drill-down state for the projects view.
     pub projects: projects::ProjectsState,
+    /// Selection, confirmation prompt, and toggle feedback for the headroom view.
+    pub headroom: headroom::HeadroomState,
 }
 
 impl Default for App {
@@ -176,6 +185,7 @@ impl Default for App {
             stale: HashSet::new(),
             help_open: false,
             projects: projects::ProjectsState::default(),
+            headroom: headroom::HeadroomState::default(),
         }
     }
 }
@@ -199,6 +209,17 @@ impl App {
     /// `?` and Esc close it and only quit (`q`) is otherwise honoured. Inside a project's
     /// sessions drill-down, Esc steps back to the previous level instead of quitting.
     pub fn handle_key_at(&mut self, code: KeyCode, now: i64) -> Outcome {
+        self.handle_key_with_headroom(code, now, None, &SystemMarkRunner::default())
+    }
+
+    /// Route a key press with headroom data and an injectable `fleet-route mark` runner.
+    pub fn handle_key_with_headroom(
+        &mut self,
+        code: KeyCode,
+        now: i64,
+        headroom: Option<&Headroom>,
+        runner: &dyn MarkRunner,
+    ) -> Outcome {
         let action = action_for(code);
         if self.help_open {
             return match (code, action) {
@@ -210,8 +231,43 @@ impl App {
                 _ => Outcome::Continue,
             };
         }
+        if self.view == View::Headroom && self.headroom.pending.is_some() {
+            match code {
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                    self.headroom.confirm_toggle(runner);
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                    self.headroom.cancel_toggle();
+                }
+                _ => {}
+            }
+            return Outcome::Continue;
+        }
         if code == KeyCode::Esc && self.view == View::Projects && self.projects.go_back() {
             return Outcome::Continue;
+        }
+        if self.view == View::Headroom {
+            match action {
+                Some(Action::MoveUp) => {
+                    if let Some(h) = headroom {
+                        self.headroom.move_up(h);
+                    }
+                    return Outcome::Continue;
+                }
+                Some(Action::MoveDown) => {
+                    if let Some(h) = headroom {
+                        self.headroom.move_down(h);
+                    }
+                    return Outcome::Continue;
+                }
+                Some(Action::ToggleMark) => {
+                    if let Some(h) = headroom {
+                        self.headroom.begin_toggle(h);
+                    }
+                    return Outcome::Continue;
+                }
+                _ => {}
+            }
         }
         action.map_or(Outcome::Continue, |a| self.apply_at(a, now))
     }
@@ -265,6 +321,7 @@ impl App {
                 }
                 return Outcome::Continue;
             }
+            Action::ToggleMark => return Outcome::Continue,
             Action::SelectWindow(window) => window,
             Action::PreviousWindow => step_window(self.window, Window::ALL.len() - 1),
             Action::NextWindow => step_window(self.window, 1),
@@ -339,12 +396,13 @@ fn draw_view(
         View::Headroom => {
             // Re-read on every redraw so a fleet-route change shows on the next refresh.
             let headroom = Headroom::load(fleet_paths, now);
-            headroom::render(
+            headroom::render_state(
                 frame,
                 area,
                 &headroom,
                 app.window,
                 app.collected.as_deref(),
+                &app.headroom,
                 now,
             );
         }
@@ -411,7 +469,16 @@ fn event_loop(
         }
         match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
-                match app.handle_key_at(key.code, now_ms()) {
+                let now = now_ms();
+                let current_headroom =
+                    (app.view == View::Headroom).then(|| Headroom::load(&fleet_paths, now));
+                let mark_runner = SystemMarkRunner::default();
+                match app.handle_key_with_headroom(
+                    key.code,
+                    now,
+                    current_headroom.as_ref(),
+                    &mark_runner,
+                ) {
                     Outcome::Quit => return Ok(()),
                     Outcome::Refresh => collector.start(),
                     Outcome::Continue => {}

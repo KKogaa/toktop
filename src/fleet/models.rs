@@ -77,6 +77,14 @@ impl HarnessConfig {
             .filter(|t| t.is_finite() && *t > 0.0)
             .unwrap_or(DEFAULT_THRESHOLD)
     }
+
+    /// The pool `model` belongs to on this harness, or `None` when the harness has one quota.
+    pub fn pool_of(&self, model: &str) -> Option<&str> {
+        self.pools
+            .iter()
+            .find(|(_, globs)| globs.iter().any(|g| glob_match(g, model)))
+            .map(|(name, _)| name.as_str())
+    }
 }
 
 impl FleetModels {
@@ -88,12 +96,7 @@ impl FleetModels {
 
     /// The pool `model` belongs to on `harness`, or `None` when the harness has one quota.
     pub fn pool_of(&self, harness: &str, model: &str) -> Option<&str> {
-        self.harnesses
-            .get(harness)?
-            .pools
-            .iter()
-            .find(|(_, globs)| globs.iter().any(|g| glob_match(g, model)))
-            .map(|(name, _)| name.as_str())
+        self.harnesses.get(harness)?.pool_of(model)
     }
 }
 
