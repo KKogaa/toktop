@@ -2,11 +2,11 @@
 
 no quota yet; run without --offline and log in to claude / agy
 
-24h   cost $3.32*  cache 75%  out 126.0k  in 63.0k  * excl. unpriced
 ┌ keys ────────────────────────────────────────────────────────────────────────┐
 │1-5    show 5h, 24h, 7d, 30d or all-time usage                                │
 │[ ]    previous / next window (also Left / Right)                             │
 │p      toggle the usage per project view                                      │
+│w      projects: show worktrees as separate rows or rolled up into their repo │
 │j/k    move selection up / down in projects, sessions or headroom (also Up / D│
 │Enter  open selected project's sessions or session details                    │
 │t      toggle the per-model token table                                       │

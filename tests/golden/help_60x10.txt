@@ -7,5 +7,4 @@
 │Enter  open selected project's sessions or session details│
 │t      toggle the per-model token table                   │
 │h      toggle the fleet-route headroom view               │
-│m      toggle selected model exhausted / ok in headroom   │
 └──────────────────────────────────────────────────────────┘
