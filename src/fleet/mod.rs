@@ -10,12 +10,16 @@ pub mod limits;
 pub mod mark;
 pub mod models;
 pub mod report;
+pub mod route;
 pub mod state;
 
 pub use limits::{Calibration, Meter, OutputUsage, DRIFT_THRESHOLD_PCT};
 pub use mark::{MarkCommand, MarkError, MarkRunner, MarkState, SystemMarkRunner};
-pub use models::{FleetModels, HarnessConfig, WindowLimit, DEFAULT_THRESHOLD};
+pub use models::{
+    FleetModels, HarnessConfig, RoleCandidate, RoleConfig, WindowLimit, DEFAULT_THRESHOLD,
+};
 pub use report::{ModelHeadroomReport, ModelState};
+pub use route::{CandidateStatus, RoleRoute, RouteCandidate, RoutePreview, PRIMARY_ROLES};
 pub use state::{Mark, RouteState, Until};
 
 use crate::sources::Roots;

@@ -9,7 +9,7 @@ use ratatui::layout::Flex;
 use ratatui::prelude::*;
 use ratatui::widgets::{Paragraph, Wrap};
 
-use crate::fleet::{FleetPaths, Headroom, MarkRunner, SystemMarkRunner};
+use crate::fleet::{FleetPaths, Headroom, MarkRunner, RoutePreview, SystemMarkRunner};
 use crate::sources::{CollectedSource, Harness, Roots};
 use crate::usage::{now_ms, Window};
 
@@ -18,6 +18,7 @@ pub mod help;
 pub mod overview;
 pub mod projects;
 pub mod refresh;
+pub mod route;
 pub mod sessions;
 
 pub use refresh::DEFAULT_REFRESH_SECS;
@@ -37,6 +38,7 @@ pub enum View {
     Overview,
     Headroom,
     Projects,
+    Route,
 }
 
 /// What a key press does.
@@ -45,6 +47,7 @@ pub enum Action {
     Quit,
     ToggleHeadroom,
     ToggleProjects,
+    ToggleRoute,
     ToggleHelp,
     SelectWindow(Window),
     PreviousWindow,
@@ -123,6 +126,12 @@ pub const KEYMAP: &[KeyGroup] = &[
         short: "",
         help: "toggle selected model exhausted / ok in headroom",
         bindings: &[(KeyCode::Char('m'), Action::ToggleMark)],
+    },
+    KeyGroup {
+        label: "r",
+        short: "route",
+        help: "toggle the fleet-route preview view",
+        bindings: &[(KeyCode::Char('r'), Action::ToggleRoute)],
     },
     KeyGroup {
         label: "?",
@@ -282,14 +291,21 @@ impl App {
             Action::ToggleHeadroom => {
                 self.view = match self.view {
                     View::Headroom => View::Overview,
-                    View::Overview | View::Projects => View::Headroom,
+                    View::Overview | View::Projects | View::Route => View::Headroom,
                 };
                 return Outcome::Continue;
             }
             Action::ToggleProjects => {
                 self.view = match self.view {
                     View::Projects => View::Overview,
-                    View::Overview | View::Headroom => View::Projects,
+                    View::Overview | View::Headroom | View::Route => View::Projects,
+                };
+                return Outcome::Continue;
+            }
+            Action::ToggleRoute => {
+                self.view = match self.view {
+                    View::Route => View::Overview,
+                    View::Overview | View::Headroom | View::Projects => View::Route,
                 };
                 return Outcome::Continue;
             }
@@ -415,6 +431,11 @@ fn draw_view(
             roots,
             now,
         ),
+        View::Route => {
+            // Re-read on every redraw so a fleet-route change shows on the next refresh.
+            let preview = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
+            route::render(frame, area, &preview);
+        }
     }
 }
 

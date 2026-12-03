@@ -19,6 +19,27 @@ pub struct FleetModels {
     pub allowed: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub harnesses: BTreeMap<String, HarnessConfig>,
+    /// Named routing roles (`plan`, `implement`, `review`, `scout`, ...) and their candidate chains.
+    #[serde(default)]
+    pub roles: BTreeMap<String, RoleConfig>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct RoleConfig {
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub agents: Vec<String>,
+    #[serde(default)]
+    pub candidates: Vec<RoleCandidate>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct RoleCandidate {
+    pub harness: String,
+    pub model: String,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -97,6 +118,13 @@ impl FleetModels {
     /// The pool `model` belongs to on `harness`, or `None` when the harness has one quota.
     pub fn pool_of(&self, harness: &str, model: &str) -> Option<&str> {
         self.harnesses.get(harness)?.pool_of(model)
+    }
+
+    /// Whether `model` matches any glob in `allowed[harness]`.
+    pub fn is_allowed(&self, harness: &str, model: &str) -> bool {
+        self.allowed
+            .get(harness)
+            .is_some_and(|globs| globs.iter().any(|g| glob_match(g, model)))
     }
 }
 
