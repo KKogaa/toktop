@@ -8,10 +8,12 @@ use std::path::PathBuf;
 
 pub mod limits;
 pub mod models;
+pub mod report;
 pub mod state;
 
 pub use limits::{Calibration, Meter, OutputUsage, DRIFT_THRESHOLD_PCT};
 pub use models::{FleetModels, HarnessConfig, WindowLimit, DEFAULT_THRESHOLD};
+pub use report::{ModelHeadroomReport, ModelState};
 pub use state::{Mark, RouteState, Until};
 
 use crate::sources::Roots;
@@ -77,22 +79,28 @@ pub struct Headroom {
     pub harnesses: BTreeMap<String, HarnessConfig>,
     /// One-line problems reading either file.
     pub notices: Vec<String>,
+    /// `true` when `fleet-models.json` was read and parsed; `false` when it was missing or invalid.
+    pub models_loaded: bool,
 }
 
 impl Headroom {
     /// Read both files and work out each allowed model's state at `now_ms`.
     pub fn load(paths: &FleetPaths, now_ms: i64) -> Self {
         let mut notices = Vec::new();
-        let models = FleetModels::load(&paths.models).unwrap_or_else(|e| {
-            notices.push(format!("{e:#}; no models to show"));
-            FleetModels::default()
-        });
+        let (models, models_loaded) = match FleetModels::load(&paths.models) {
+            Ok(m) => (m, true),
+            Err(e) => {
+                notices.push(format!("{e:#}; no models to show"));
+                (FleetModels::default(), false)
+            }
+        };
         let load = RouteState::load(&paths.state);
         notices.extend(load.notice);
         Self {
             models: headroom(&models, &load.state, now_ms),
             harnesses: models.harnesses,
             notices,
+            models_loaded,
         }
     }
 
