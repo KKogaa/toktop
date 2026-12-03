@@ -8,11 +8,12 @@ use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState, Wrap};
 use super::chrome::{self, Key};
 use super::theme::{self, Tone};
 
+use crate::cache::{hit_ratio, CacheFields};
 use crate::pricing::Prices;
 use crate::sources::{CollectedSource, Harness};
 use crate::tui::overview::format_tokens;
-use crate::tui::projects::ProjectDrilldown;
-use crate::usage::{usage_by_session_in_window_grouped, SessionUsage, Window};
+use crate::tui::projects::{harness_tag, ProjectDrilldown};
+use crate::usage::{parse_timestamp_ms, usage_by_session_in_window_grouped, SessionUsage, Window};
 
 const LIST_KEYS: &[Key] = &[
     Key::new("Esc", "back", 0),
@@ -65,6 +66,50 @@ pub fn format_cost(session: &SessionUsage) -> String {
     }
 }
 
+/// Sessions of the drill-down's project (all worktrees of a repo under repo grouping),
+/// newest start first. Shared with `projects.rs` so selection follows the displayed order.
+pub fn session_list(
+    collected: &[CollectedSource],
+    window: Window,
+    now_ms: i64,
+    drilldown: &ProjectDrilldown,
+    prices: &Prices,
+) -> Vec<SessionUsage> {
+    let mut list = usage_by_session_in_window_grouped(
+        collected,
+        window,
+        now_ms,
+        Some(&drilldown.project),
+        drilldown.grouping,
+        prices,
+    );
+    list.sort_by_key(|s| std::cmp::Reverse(parse_timestamp_ms(&s.start_time)));
+    list
+}
+
+/// Cache hit ratio as a whole percent, or `n/a` when the harness does not report cache reads.
+pub fn format_cache(session: &SessionUsage) -> String {
+    if !CacheFields::of(session.harness).read {
+        return "n/a".to_owned();
+    }
+    hit_ratio(&session.totals).map_or_else(
+        || "n/a".to_owned(),
+        |ratio| format!("{:.0}%", ratio * 100.0),
+    )
+}
+
+/// Keep the head of `text` within `width` columns, marking the cut with a trailing `…`.
+fn shorten(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(width.saturating_sub(1)).collect();
+    if width > 0 {
+        out.push('…');
+    }
+    out
+}
+
 /// Resolve the selected session index in `sessions`, falling back to `0` when non-empty.
 pub fn selected_index(
     sessions: &[SessionUsage],
@@ -93,16 +138,7 @@ pub fn render_with_pricing(
     now_ms: i64,
 ) {
     let (prices, notice) = Prices::load_or_builtin(pricing_path);
-    let sessions = collected.map(|c| {
-        usage_by_session_in_window_grouped(
-            c,
-            window,
-            now_ms,
-            Some(&drilldown.project),
-            drilldown.grouping,
-            &prices,
-        )
-    });
+    let sessions = collected.map(|c| session_list(c, window, now_ms, drilldown, &prices));
 
     let direct_session = sessions.as_deref().and_then(|list| {
         if let Some((id, harness)) = &drilldown.detail_session {
@@ -162,15 +198,26 @@ pub fn render_with_pricing(
         return;
     }
 
-    let mut table_state = TableState::default().with_selected(selected_index(
-        sessions,
-        drilldown.selected_session.as_ref(),
-    ));
+    let selected = selected_index(sessions, drilldown.selected_session.as_ref());
+    let mut table_state = TableState::default().with_selected(selected);
     let has_unpriced = sessions.iter().any(|s| !s.unpriced_models.is_empty());
-    if has_unpriced && body_area.height > 2 {
-        let [table_area, note_area] =
-            Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body_area);
-        frame.render_stateful_widget(sessions_table(sessions), table_area, &mut table_state);
+    let note_h = u16::from(has_unpriced && body_area.height > 6);
+    let details_h = if body_area.height > 5 { 2 } else { 0 };
+    let [table_area, details_area, note_area] = Layout::vertical([
+        Constraint::Min(1),
+        Constraint::Length(details_h),
+        Constraint::Length(note_h),
+    ])
+    .areas(body_area);
+    frame.render_stateful_widget(
+        sessions_table(sessions, table_area.width),
+        table_area,
+        &mut table_state,
+    );
+    if let Some(session) = selected.map(|i| &sessions[i]) {
+        render_selected_line(frame, details_area, session);
+    }
+    if note_h > 0 {
         frame.render_widget(
             Paragraph::new(
                 Line::from("est. cost from prices; n/a = unpriced; * excludes unpriced")
@@ -178,39 +225,97 @@ pub fn render_with_pricing(
             ),
             note_area,
         );
-    } else {
-        frame.render_stateful_widget(sessions_table(sessions), body_area, &mut table_state);
     }
 }
 
-fn sessions_table(sessions: &[SessionUsage]) -> Table<'static> {
+/// Full session id and models of the highlighted row, since the table shortens both.
+fn render_selected_line(frame: &mut Frame, area: Rect, session: &SessionUsage) {
+    if area.height == 0 {
+        return;
+    }
+    let id = if session.session.trim().is_empty() {
+        "(unknown)"
+    } else {
+        &session.session
+    };
+    let models = if session.models.is_empty() {
+        "-".to_owned()
+    } else {
+        session.models.join(", ")
+    };
+    let lines = vec![
+        Line::from(vec![
+            Span::styled("session ", theme::style(Tone::Muted)),
+            Span::from(id.to_owned()),
+        ]),
+        Line::from(vec![
+            Span::styled("models  ", theme::style(Tone::Muted)),
+            Span::from(models),
+        ]),
+    ];
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+}
+
+const START_W: u16 = 11;
+const TAG_W: u16 = 3;
+const TOKENS_W: u16 = 7;
+const COST_W: u16 = 8;
+const CACHE_W: u16 = 5;
+const HIGHLIGHT_W: u16 = 2;
+const COLUMN_GAPS: u16 = 6;
+
+/// `MM-DD HH:MM` of a start time (the window already bounds the year).
+fn short_start(timestamp: &str) -> String {
+    let full = format_start_time(timestamp);
+    if full.len() == 16 && full.is_char_boundary(5) {
+        full[5..].to_owned()
+    } else {
+        full
+    }
+}
+
+fn sessions_table(sessions: &[SessionUsage], width: u16) -> Table<'static> {
+    let flex = width
+        .saturating_sub(HIGHLIGHT_W + START_W + TAG_W + TOKENS_W + COST_W + CACHE_W + COLUMN_GAPS)
+        .max(10);
+    let id_w = (flex * 2 / 5).max(4);
+    let model_w = flex.saturating_sub(id_w).max(4);
     let rows = sessions.iter().map(|session| {
         Row::new(vec![
-            Cell::from(format_start_time(&session.start_time)),
-            Cell::from(session.harness.name()),
-            Cell::from(format_models(&session.models)),
+            Cell::from(short_start(&session.start_time)),
+            Cell::from(harness_tag(session.harness)),
+            Cell::from(shorten(&session.session, usize::from(id_w))),
+            Cell::from(shorten(
+                &format_models(&session.models),
+                usize::from(model_w),
+            )),
             Cell::from(Line::from(format_tokens(session.totals.total())).right_aligned()),
             Cell::from(Line::from(format_cost(session)).right_aligned()),
+            Cell::from(Line::from(format_cache(session)).right_aligned()),
         ])
     });
     let numeric = |s: &'static str| Cell::from(Line::from(s).right_aligned());
     Table::new(
         rows.collect::<Vec<_>>(),
         [
-            Constraint::Length(16),
-            Constraint::Length(11),
-            Constraint::Min(8),
-            Constraint::Length(8),
-            Constraint::Length(9),
+            Constraint::Length(START_W),
+            Constraint::Length(TAG_W),
+            Constraint::Length(id_w),
+            Constraint::Length(model_w),
+            Constraint::Length(TOKENS_W),
+            Constraint::Length(COST_W),
+            Constraint::Length(CACHE_W),
         ],
     )
     .header(
         Row::new(vec![
             Cell::from("start"),
-            Cell::from("harness"),
+            Cell::from("h"),
+            Cell::from("session"),
             Cell::from("model"),
             numeric("tokens"),
-            numeric("est. cost"),
+            numeric("cost"),
+            numeric("cache"),
         ])
         .bold(),
     )

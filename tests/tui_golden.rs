@@ -507,6 +507,69 @@ fn sessions_golden_frames() {
     check_all_sizes("sessions", &a);
 }
 
+fn sessions_rollup_app() -> App {
+    let mut a = app_with_worktree();
+    let long = event(
+        Harness::ClaudeCode,
+        "claude-sonnet-4",
+        "/home/u/.ao/data/worktrees/big/big-12",
+        "0f3c9a7e-5b1d-4c2a-9e68-1a2b3c4d5e6f",
+        23,
+        3_000,
+    );
+    a.collected.as_mut().unwrap()[0].events.push(long);
+    a.projects.selected_project = Some("big".to_owned());
+    a.handle_key_at(KeyCode::Enter, now());
+    a
+}
+
+#[test]
+fn sessions_rollup_golden_frames() {
+    check_all_sizes("sessions_rollup", &sessions_rollup_app());
+}
+
+#[test]
+fn sessions_rollup_lists_every_worktree_newest_first() {
+    let a = sessions_rollup_app();
+    let text = frame(&a, 120, 24);
+    let positions: Vec<usize> = ["0f3c9a7e", " s-2 ", " s-1 ", " s-4 ", " s-5 "]
+        .iter()
+        .map(|id| text.find(id).unwrap_or_else(|| panic!("{id} missing")))
+        .collect();
+    assert!(
+        positions.windows(2).all(|w| w[0] < w[1]),
+        "newest first across worktrees: {positions:?}"
+    );
+}
+
+#[test]
+fn sessions_details_line_carries_the_full_shortened_id() {
+    let mut a = sessions_rollup_app();
+    for (w, h) in SIZES {
+        let text = frame(&a, w, h);
+        assert!(text.contains("…"), "id is shortened at {w}x{h}");
+        assert!(
+            text.contains("session 0f3c9a7e-5b1d-4c2a-9e68-1a2b3c4d5e6f"),
+            "details line shows the full id at {w}x{h}"
+        );
+    }
+    a.handle_key_at(KeyCode::Esc, now());
+    assert!(a.projects.drilldown.is_none());
+}
+
+#[test]
+fn esc_from_sessions_returns_to_the_same_project_row() {
+    let mut a = app(View::Projects);
+    a.handle_key_at(KeyCode::Char('j'), now());
+    let selected = a.projects.selected_project.clone();
+    assert_eq!(selected.as_deref(), Some("solo"));
+    a.handle_key_at(KeyCode::Enter, now());
+    assert!(a.projects.drilldown.is_some());
+    a.handle_key_at(KeyCode::Esc, now());
+    assert!(a.projects.drilldown.is_none());
+    assert_eq!(a.projects.selected_project, selected);
+}
+
 #[test]
 fn session_detail_golden_frames() {
     let mut a = app(View::Projects);

@@ -14,8 +14,7 @@ use crate::sources::{CollectedSource, Harness, Roots};
 use crate::tui::overview::{format_tokens, has_no_data};
 use crate::tui::sessions;
 use crate::usage::{
-    usage_by_project_grouped_in_window, usage_by_session_in_window_grouped, worktree_repo,
-    ProjectGrouping, ProjectUsage, Window,
+    usage_by_project_grouped_in_window, worktree_repo, ProjectGrouping, ProjectUsage, Window,
 };
 
 const PROJECTS_KEYS: &[Key] = &[
@@ -102,12 +101,11 @@ impl ProjectsState {
                 if drilldown.detail_session.is_some() {
                     return;
                 }
-                let list = usage_by_session_in_window_grouped(
+                let list = sessions::session_list(
                     collected,
                     window,
                     now_ms,
-                    Some(&drilldown.project),
-                    drilldown.grouping,
+                    drilldown,
                     &Prices::builtin(),
                 );
                 if list.len() <= 1 {
@@ -146,12 +144,11 @@ impl ProjectsState {
                 if drilldown.detail_session.is_some() {
                     return;
                 }
-                let list = usage_by_session_in_window_grouped(
+                let list = sessions::session_list(
                     collected,
                     window,
                     now_ms,
-                    Some(&drilldown.project),
-                    drilldown.grouping,
+                    drilldown,
                     &Prices::builtin(),
                 );
                 if list.len() <= 1 {
@@ -442,7 +439,7 @@ const COLUMN_GAPS: u16 = 5;
 const HIGHLIGHT_W: u16 = 2;
 
 /// Short per-harness tag for the share column.
-fn harness_tag(harness: Harness) -> &'static str {
+pub fn harness_tag(harness: Harness) -> &'static str {
     match harness {
         Harness::ClaudeCode => "cc",
         Harness::Agy => "agy",
