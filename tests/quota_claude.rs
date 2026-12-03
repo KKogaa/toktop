@@ -247,7 +247,7 @@ fn failure_cases() -> Vec<(&'static str, Behavior, &'static str)> {
         ),
         ("exit", exit(Some(3), ""), "status 3"),
         ("signal", exit(None, ""), "signal"),
-        ("login", exit(Some(0), "Please run /login"), "login"),
+        ("login", exit(Some(1), "Please run /login"), "login"),
         ("no-refresh", exit(Some(0), ""), "did not refresh"),
     ]
 }

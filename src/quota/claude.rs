@@ -152,7 +152,10 @@ impl QuotaProvider for ClaudeQuota {
                 FetchOutcome::Failed(format!("claude timed out after {}s", t.as_secs()))
             }
             Err(RunError::Spawn(err)) => FetchOutcome::Failed(format!("cannot run claude: {err}")),
-            Ok(out) if mentions_login(&out.stdout) || mentions_login(&out.stderr) => {
+            Ok(out)
+                if out.status != Some(0)
+                    && (mentions_login(&out.stdout) || mentions_login(&out.stderr)) =>
+            {
                 FetchOutcome::Failed("claude needs a login: run `claude` and /login".to_owned())
             }
             Ok(out) if out.status != Some(0) => FetchOutcome::Failed(match out.status {

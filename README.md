@@ -81,7 +81,7 @@ cache_write = 1.5
 `toktop quota` prints Claude Code's 5h and weekly % used, % left, reset time (local) and the
 as-of time. It reads `cachedUsageUtilization` from `~/.claude.json` and, when that is older
 than 5 minutes (`--quota-interval <secs>`), first runs `claude -p "/usage"` (10 s timeout, stdin
-closed) to refresh it. The dashboard does the same on a background thread. The last good
+closed) to refresh it; `toktop quota` waits for that, up to 10 s. The dashboard does the same on a background thread. The last good
 snapshot is kept in `$XDG_CACHE_HOME/toktop/quota.json`, shared by every toktop instance, and
 is marked stale, with the error, when a fetch fails or it is older than 3 intervals.
 `--offline` never starts any process. See [ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
