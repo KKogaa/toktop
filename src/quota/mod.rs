@@ -4,6 +4,7 @@
 //! their own stories) implement [`QuotaProvider`]; the CLI, the dashboard and the status line read
 //! snapshots from a [`QuotaEngine`] or a background [`Refresher`].
 
+pub mod agy;
 pub mod claude;
 mod report;
 pub mod runner;
@@ -160,7 +161,10 @@ impl QuotaEngine {
         Self::new(
             roots,
             config,
-            vec![Box::new(claude::ClaudeQuota::default())],
+            vec![
+                Box::new(claude::ClaudeQuota::default()),
+                Box::new(agy::AgyQuota::default()),
+            ],
             Arc::new(SystemRunner),
         )
     }
