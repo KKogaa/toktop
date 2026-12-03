@@ -12,6 +12,9 @@ use crate::fleet::{
     FleetPaths, Headroom, ModelHeadroomReport, RoleRouteReport, RouteCandidateReport, RoutePreview,
 };
 use crate::pricing::{config_path, CostEstimate, Prices};
+use crate::quota::{
+    write_table as write_quota_table, QuotaConfig, QuotaEngine, QuotaReport, Refresher,
+};
 use crate::sources::{self, Harness, ModelUsage, Roots, SourceStatus, Status};
 use crate::usage::{
     event_in_window, now_ms, usage_by_project_in_window_with_prices,
@@ -30,6 +33,17 @@ pub struct Cli {
         value_parser = parse_interval_secs
     )]
     pub interval: u64,
+    /// Never start `claude` or `agy` for quota; read local files only.
+    #[arg(long, global = true)]
+    pub offline: bool,
+    /// Seconds between quota fetches (also how long a fetched quota counts as fresh).
+    #[arg(
+        long,
+        global = true,
+        default_value_t = crate::quota::DEFAULT_INTERVAL.as_secs(),
+        value_parser = parse_interval_secs
+    )]
+    pub quota_interval: u64,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -75,6 +89,12 @@ pub enum Command {
         /// Limit report to one time window (5h, 24h, 7d, 30d, all). Defaults to all.
         #[arg(long)]
         window: Option<Window>,
+    },
+    /// Print quota left (% used, % left, reset time) per harness and window.
+    Quota {
+        /// Print machine-readable JSON instead of a table.
+        #[arg(long)]
+        json: bool,
     },
     /// Print which model fleet-route would pick for each role and its fallback chain.
     Route {
@@ -274,8 +294,31 @@ pub fn summary_with_fleet_and_prices(
 
 pub fn run(cli: Cli) -> anyhow::Result<()> {
     let roots = Roots::from_env()?;
+    let quota_config = QuotaConfig {
+        interval: Duration::from_secs(cli.quota_interval),
+        offline: cli.offline,
+    };
     match cli.command {
-        None => crate::tui::run(&roots, Duration::from_secs(cli.interval)),
+        None => {
+            let _quota = Refresher::spawn(QuotaEngine::with_default_providers(
+                roots.clone(),
+                quota_config,
+            ));
+            crate::tui::run(&roots, Duration::from_secs(cli.interval))
+        }
+        Some(Command::Quota { json }) => {
+            let engine = QuotaEngine::with_default_providers(roots, quota_config);
+            let now = now_ms();
+            let snapshots = engine.refresh(now);
+            let mut out = std::io::stdout().lock();
+            if json {
+                serde_json::to_writer_pretty(&mut out, &QuotaReport::new(&snapshots, cli.offline))?;
+                writeln!(out)?;
+            } else {
+                write_quota_table(&mut out, &snapshots, now)?;
+            }
+            Ok(())
+        }
         Some(Command::Summary { json, window }) => {
             let (prices, notice) = Prices::load_or_builtin(&config_path(&roots));
             if let Some(notice) = notice {
