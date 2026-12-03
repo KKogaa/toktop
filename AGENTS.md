@@ -11,7 +11,7 @@ Backlog: GitHub Project **toktop** (owner `KKogaa`), issues in `KKogaa/toktop`.
 |---|---|
 | Install toolchain | `rustup show` (reads `rust-toolchain.toml`, 1.81.0) |
 | Dev (dashboard) | `cargo run` / `cargo run -- --interval 5` |
-| Dev (report) | `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` / `cargo run -- projects --json` / `cargo run -- sessions --project <name> --json` / `cargo run -- route --json` |
+| Dev (report) | `cargo run -- quota [--json] [--offline]` / `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` / `cargo run -- projects --json` / `cargo run -- sessions --project <name> --json` / `cargo run -- route --json` |
 | Format | `cargo fmt --all` (CI: `cargo fmt --all --check`) |
 | Lint | `cargo clippy --all-targets --locked -- -D warnings` |
 | Test | `cargo test --locked` |
@@ -42,6 +42,11 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/usage.rs` — `UsageEvent` type, per-model total aggregation, per-project and per-session
   (`usage_by_session_*`, reusable by the TUI) aggregation, `Window` (5h/24h/7d/30d/all),
   window filtering and a small RFC3339 timestamp parser (no date crate, keeps MSRV 1.81).
+- `src/quota/` — quota left (ADR 0004). `QuotaSnapshot` is the shared contract; a provider implements
+  `QuotaProvider` (`claude.rs`; agy and OpenCode add theirs). `QuotaEngine` fetches what is due,
+  keeps the last good snapshot and last attempt in `quota.json` (`store.rs`) and marks stale;
+  `Refresher` runs it on a background thread; `runner.rs` is the injectable `CommandRunner`
+  (null stdin, timeout then kill). Tests use a fake runner or a fake `claude` on PATH, never the real one.
 - `src/pricing/` — built-in price table (`builtin.rs`, one source per entry), user overrides
   from `pricing.toml` (`overrides.rs`, `$XDG_CONFIG_HOME` aware), glob lookup (`Prices`) and cost estimate.
 - `src/cache.rs` — cache hit ratio, USD saved by cache reads, and which cache fields each harness reports.

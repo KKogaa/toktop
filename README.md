@@ -19,6 +19,8 @@ cargo run -- summary --json     # JSON for scripts
 cargo run -- projects --window 7d --json   # tokens and est. cost per project (window defaults to all)
 cargo run -- sessions --project <name> --json   # that project's sessions; unknown name: error, exit 1
 cargo run -- route --json       # chosen model and fallback chain per role as JSON
+cargo run -- quota              # Claude Code 5h and weekly quota left, reset times
+cargo run -- quota --json       # same as JSON; add --offline to never start `claude`
 cargo install --path . --locked # install the binary
 ```
 All commands are in the [AGENTS.md](AGENTS.md#commands) table.
@@ -73,6 +75,16 @@ cache_write = 1.5
 - A missing file is fine. A broken one (bad syntax, unknown key, missing or negative rate) is
   reported as `path:line: error` (on stderr for `summary`, at the bottom of the dashboard) and
   toktop falls back to built-in prices.
+
+## Quota left
+
+`toktop quota` prints Claude Code's 5h and weekly % used, % left, reset time (local) and the
+as-of time. It reads `cachedUsageUtilization` from `~/.claude.json` and, when that is older
+than 5 minutes (`--quota-interval <secs>`), first runs `claude -p "/usage"` (10 s timeout, stdin
+closed) to refresh it; `toktop quota` waits for that, up to 10 s. The dashboard does the same on a background thread. The last good
+snapshot is kept in `$XDG_CACHE_HOME/toktop/quota.json`, shared by every toktop instance, and
+is marked stale, with the error, when a fetch fails or it is older than 3 intervals.
+`--offline` never starts any process. See [ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
 
 ## Status
 Early: `summary` counts Claude Code, agy and OpenCode tokens per harness and model, and totals

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub mod agy;
 pub mod claude;
@@ -13,7 +13,7 @@ use crate::pricing::Prices;
 use crate::usage::{filter_window, total_by_model, UsageEvent, UsageTotals, Window};
 
 /// Which coding-agent harness produced a usage event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Harness {
     ClaudeCode,
@@ -134,6 +134,16 @@ impl Roots {
             .map(PathBuf::from)
             .ok_or_else(|| anyhow::anyhow!("HOME is not set"))?;
         Ok(Self { home })
+    }
+
+    /// Claude Code's state file, whose `cachedUsageUtilization` holds the quota.
+    pub fn claude_json(&self) -> PathBuf {
+        self.home.join(".claude.json")
+    }
+
+    /// toktop's own quota snapshot cache, next to the usage cache.
+    pub fn quota_cache_path(&self) -> PathBuf {
+        cache::cache_path(self).with_file_name("quota.json")
     }
 
     pub fn candidates(&self, harness: Harness) -> Vec<PathBuf> {
