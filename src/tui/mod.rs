@@ -15,6 +15,7 @@ use crate::sources::{CollectedSource, Harness, Roots};
 use crate::usage::{now_ms, Window};
 
 pub mod chrome;
+pub mod exhausted;
 pub mod headroom;
 pub mod help;
 pub mod home;
@@ -156,7 +157,7 @@ pub const KEYMAP: &[KeyGroup] = &[
     KeyGroup {
         label: "m",
         short: "",
-        help: "toggle selected model exhausted / ok in headroom",
+        help: "mark exhausted: home suggestion or headroom row",
         rank: 2,
         bindings: &[(KeyCode::Char('m'), Action::ToggleMark)],
     },
@@ -235,6 +236,8 @@ pub struct App {
     pub projects: projects::ProjectsState,
     /// Selection, confirmation prompt, and toggle feedback for the headroom view.
     pub headroom: headroom::HeadroomState,
+    /// 0%-left suggestion on the home view and its confirmation flow.
+    pub exhausted: exhausted::ExhaustedState,
 }
 
 impl Default for App {
@@ -250,6 +253,7 @@ impl Default for App {
             utc_offset_secs: 0,
             projects: projects::ProjectsState::default(),
             headroom: headroom::HeadroomState::default(),
+            exhausted: exhausted::ExhaustedState::default(),
         }
     }
 }
@@ -306,6 +310,24 @@ impl App {
                 _ => {}
             }
             return Outcome::Continue;
+        }
+        if self.view == View::Home {
+            if self.exhausted.pending.is_some() {
+                match code {
+                    KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                        self.exhausted.confirm(runner);
+                    }
+                    KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                        self.exhausted.cancel();
+                    }
+                    _ => {}
+                }
+                return Outcome::Continue;
+            }
+            if action == Some(Action::ToggleMark) {
+                self.exhausted.begin();
+                return Outcome::Continue;
+            }
         }
         if code == KeyCode::Esc && self.view == View::Projects && self.projects.go_back() {
             return Outcome::Continue;
@@ -474,6 +496,7 @@ fn draw_view(
                     roots,
                     now_ms: now,
                     utc_offset_secs: app.utc_offset_secs,
+                    exhausted: &app.exhausted,
                 },
             );
         }
@@ -578,6 +601,9 @@ fn event_loop(
             }
         }
         app.utc_offset_secs = chrono::Local::now().offset().local_minus_utc();
+        let before = app.exhausted.suggestion.clone();
+        app.exhausted.refresh(&app.quota, &fleet_paths, now_ms());
+        dirty |= before != app.exhausted.suggestion;
         if dirty || last_draw.map_or(true, |t| t.elapsed() >= REDRAW_EVERY) {
             let now = now_ms();
             terminal.draw(|frame| draw(frame, &app, roots, &fleet_paths, now))?;
@@ -590,6 +616,7 @@ fn event_loop(
         match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 let now = now_ms();
+                app.exhausted.refresh(&app.quota, &fleet_paths, now);
                 let current_headroom =
                     (app.view == View::Headroom).then(|| Headroom::load(&fleet_paths, now));
                 let mark_runner = SystemMarkRunner::default();
