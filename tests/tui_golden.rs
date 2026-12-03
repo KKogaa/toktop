@@ -585,6 +585,56 @@ fn route_golden_frames() {
 }
 
 #[test]
+fn route_chain_golden_frames() {
+    let mut a = app(View::Route);
+    frame(&a, 80, 24);
+    a.handle_key_at(KeyCode::Enter, now());
+    check_all_sizes("route_chain", &a);
+}
+
+/// Models with a not-allowed candidate and a role nothing can serve, and marks that exhaust
+/// a pool and two harnesses.
+fn frame_exhausted(app: &App, width: u16, height: u16) -> String {
+    let roots = roots();
+    let paths = FleetPaths::resolve(
+        &roots,
+        Some(OsString::from("tests/fixtures/golden/route_models.json")),
+        Some(OsString::from("tests/fixtures/golden/route_state")),
+    );
+    render(width, height, |f| tui::draw(f, app, &roots, &paths, now()))
+}
+
+fn check_exhausted(name: &str, app: &App) {
+    for (w, h) in SIZES {
+        assert_golden(&format!("{name}_{w}x{h}"), &frame_exhausted(app, w, h));
+    }
+}
+
+#[test]
+fn route_exhausted_golden_frames() {
+    check_exhausted("route_exhausted", &app(View::Route));
+}
+
+#[test]
+fn route_exhausted_chain_golden_frames() {
+    let mut a = app(View::Route);
+    frame_exhausted(&a, 80, 24);
+    a.handle_key_at(KeyCode::Enter, now());
+    check_exhausted("route_exhausted_chain", &a);
+}
+
+#[test]
+fn route_no_eligible_chain_golden_frames() {
+    let mut a = app(View::Route);
+    frame_exhausted(&a, 80, 24);
+    for _ in 0..4 {
+        a.handle_key_at(KeyCode::Char('j'), now());
+    }
+    a.handle_key_at(KeyCode::Enter, now());
+    check_exhausted("route_no_eligible_chain", &a);
+}
+
+#[test]
 fn help_overlay_golden_frames() {
     let mut a = app(View::Home);
     a.help_open = true;

@@ -37,7 +37,7 @@ Press `?` inside the dashboard to show the same list as an overlay (`Esc` or `?`
 | `p` | Toggle usage per project view (repo rows; ao worktrees roll up into their repo) |
 | `w` | In projects: show worktrees as separate rows / roll them up again |
 | `j`/`k` / `Up` `Down` | Move selection up / down in projects, sessions or headroom |
-| `Enter` | Open selected project's sessions or session details |
+| `Enter` | Open selected project's sessions or session details; in route, a role's full fallback chain with skip reasons |
 | `t` | Toggle the per-model token table (until the models view lands) |
 | `h` | Toggle fleet-route headroom view: real quota left (5h and weekly gauges) next to each model's ok/exhausted state, `≠ mismatch` where they disagree |
 | `m` | Toggle selected model exhausted / ok in headroom (via `fleet-route mark`) |

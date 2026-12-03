@@ -1,0 +1,10 @@
+ toktop route: plan                   5h  24h  7d  30d  all
+
+plan
+agents: product-owner, tech-lead
+
+✖ agy gemini-4-neon-high
+  gemini pool exhausted until 2026-01-20T05:00:00Z
+✖ claude-code opus (high)  exhausted, reset time unknown
+● agy claude-opus-5-5-high  picked
+Esc list  j/k scroll  1-5 window  ? help  q quit
