@@ -1,0 +1,24 @@
+ toktop home · offline                5h  24h  7d  30d  all
+
+● claude 5h        █████████░░░░░░   62% left  resets 2h13m
+▲ claude week      ███░░░░░░░░░░░░   18% left  resets 3d4h
+✖ agy gemini 5h    ░░░░░░░░░░░░░░░    0% left  resets 41m
+● agy gemini week  █████████████░░   88% left  resets 4d4h
+● agy claude 5h    ██████████████░   95% left  resets 4h00m
+● agy claude week  ████████████░░░   80% left  resets 3d18h
+
+24h   cost $3.32*  cache 75%  out 126.0k  in 63.0k
+
+route plan gemini-4-neon-high
+      implement gemini-4-neon-medium
+      review gemini-4-neon-high  scout gemini-4-neon-low
+
+
+
+
+
+
+
+
+
+1-5 window  p projects  t tokens  ? help  q quit

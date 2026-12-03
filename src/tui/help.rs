@@ -107,7 +107,7 @@ mod tests {
         let window = app.window;
         assert_eq!(app.handle_key(KeyCode::Char('h')), Outcome::Continue);
         assert_eq!(app.handle_key(KeyCode::Char('5')), Outcome::Continue);
-        assert_eq!((app.view, app.window), (View::Overview, window));
+        assert_eq!((app.view, app.window), (View::Home, window));
         assert!(app.help_open);
         assert_eq!(app.handle_key(KeyCode::Char('q')), Outcome::Quit);
     }

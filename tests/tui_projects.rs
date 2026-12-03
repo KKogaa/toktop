@@ -275,7 +275,7 @@ fn projects_key_toggles_view_and_window_keys_stay_in_projects() {
     assert_eq!(app.view, View::Projects);
 
     assert_eq!(app.apply(Action::ToggleProjects), Outcome::Continue);
-    assert_eq!(app.view, View::Overview);
+    assert_eq!(app.view, View::Home);
 }
 
 #[test]
