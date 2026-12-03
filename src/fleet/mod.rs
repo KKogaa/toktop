@@ -18,7 +18,9 @@ pub use mark::{MarkCommand, MarkError, MarkRunner, MarkState, SystemMarkRunner};
 pub use models::{
     FleetModels, HarnessConfig, RoleCandidate, RoleConfig, WindowLimit, DEFAULT_THRESHOLD,
 };
-pub use report::{ModelHeadroomReport, ModelState};
+pub use report::{
+    ModelHeadroomReport, ModelState, RoleRouteReport, RouteCandidateReport, SkippedCandidateReport,
+};
 pub use route::{CandidateStatus, RoleRoute, RouteCandidate, RoutePreview, PRIMARY_ROLES};
 pub use state::{Mark, RouteState, Until};
 
