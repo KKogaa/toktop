@@ -36,14 +36,13 @@ Press `?` inside the dashboard to show the same list as an overlay (`Esc` or `?`
 | `[` `]` / `Left` `Right` | Previous / next time window |
 | `p` | Toggle usage per project view (repo rows; ao worktrees roll up into their repo) |
 | `w` | In projects: show worktrees as separate rows / roll them up again |
-| `j`/`k` / `Up` `Down` | Move selection up / down in projects, sessions or headroom |
-| `Enter` | Open selected project's sessions or session details; in route, a role's full fallback chain with skip reasons |
-| `t` | Toggle the per-model token table (until the models view lands) |
+| `j`/`k` / `Up` `Down` | Move selection up / down in home, projects, sessions, headroom or route |
+| `Enter` | Home: open the selected harness's models (input, output, cost, cache %). Projects: sessions or session details. Route: a role's full fallback chain with skip reasons |
 | `h` | Toggle fleet-route headroom view: real quota left (5h and weekly gauges) next to each model's ok/exhausted state, `≠ mismatch` where they disagree |
 | `m` | Toggle selected model exhausted / ok in headroom (via `fleet-route mark`) |
 | `r` | Toggle fleet-route preview view |
 | `?` | Show or hide the in-app key list |
-| `q` / `Esc` | Quit (`Esc` backs out of sessions or help first, then quits) |
+| `q` / `Esc` | Quit (`Esc` backs out of models, sessions or help first, then quits) |
 
 ### `summary --json`
 stdout holds exactly one JSON document; errors go to stderr with a non-zero exit. Token totals

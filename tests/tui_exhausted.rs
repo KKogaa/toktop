@@ -216,7 +216,7 @@ fn m_on_other_views_does_not_start_the_flow() {
     let (_home, paths) = setup(None);
     let runner = Fake::new(Ok("ok".to_owned()));
     let mut a = app(&paths);
-    a.view = View::Overview;
+    a.view = View::Models;
     press(&mut a, &runner, KeyCode::Char('m'));
     assert!(a.exhausted.pending.is_none());
 }

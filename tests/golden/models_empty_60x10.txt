@@ -1,0 +1,10 @@
+ toktop models: claude-code           5h  24h  7d  30d  all
+
+model                          input  output      cost cache
+claude-opus-5-5                40.0k   80.0k     $2.58   75%
+claude-sonnet-4                15.0k   30.0k     $0.73   75%
+total                          55.0k  110.0k     $3.32   75%
+
+
+
+Esc back  1-5 window  ? help  q quit

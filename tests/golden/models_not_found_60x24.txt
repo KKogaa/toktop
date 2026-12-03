@@ -1,0 +1,24 @@
+ toktop models: agy                   5h  24h  7d  30d  all
+
+agy not found. Searched:
+  /synthetic-home/.gemini/antigravity-acp/brain
+  /synthetic-home/.gemini/antigravity-cli/brain
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Esc back  1-5 window  ? help  q quit

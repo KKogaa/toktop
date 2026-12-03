@@ -7,7 +7,7 @@ use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use toktop::pricing::{builtin_price, resolve_config_path, Prices};
 use toktop::sources::Roots;
-use toktop::tui::overview;
+use toktop::tui::models;
 use toktop::usage::Window;
 
 const NEON: &str = r#"
@@ -237,7 +237,7 @@ fn cli_broken_file_warns_on_stderr_and_keeps_json_stdout_valid() {
 }
 
 #[test]
-fn overview_shows_the_pricing_notice() {
+fn models_shows_the_pricing_notice() {
     let home = tempfile::tempdir().unwrap();
     let roots = Roots {
         home: home.path().to_path_buf(),
@@ -249,7 +249,17 @@ fn overview_shows_the_pricing_notice() {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
         .draw(|frame| {
-            overview::render_with_pricing(frame, frame.area(), Window::All, None, &roots, &path, 0)
+            models::render_with_pricing(
+                frame,
+                frame.area(),
+                Window::All,
+                None,
+                &models::ModelsState::default(),
+                false,
+                &roots,
+                &path,
+                0,
+            )
         })
         .unwrap();
     let screen: String = terminal

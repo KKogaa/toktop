@@ -324,7 +324,7 @@ fn invalid_models_file_shows_path_and_parse_error_and_toktop_keeps_working() {
     );
 
     // Through the dashboard: the headroom view shows the notice (wrapped, not clipped)
-    // and the overview still renders the usage table.
+    // and the models view still renders the usage table.
     let fleet_paths = paths.clone();
     let data = collected();
     let mut app = App {
@@ -347,7 +347,7 @@ fn invalid_models_file_shows_path_and_parse_error_and_toktop_keeps_working() {
     assert!(text.contains("fleet-models.json"), "{text}");
     assert!(text.contains("key must be a string"), "{text}");
 
-    app.view = View::Overview;
+    app.view = View::Models;
     terminal
         .draw(|frame| tui::draw(frame, &app, &roots, &fleet_paths, now()))
         .unwrap();
