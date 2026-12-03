@@ -26,7 +26,7 @@ const TOKENS_PER_PRICE_UNIT: f64 = 1_000_000.0;
 const CACHE_FILENAME: &str = "usage-cache.json";
 
 /// Bump whenever the on-disk cache format or parser semantics change.
-pub const CACHE_VERSION: u32 = 1;
+pub const CACHE_VERSION: u32 = 2;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -292,6 +292,8 @@ pub struct AgyFileCache {
     pub stamp: FileStamp,
     /// Byte offset up to which complete lines were parsed.
     pub offset: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     pub events: Vec<CachedEvent>,
     pub warnings: u64,
 }

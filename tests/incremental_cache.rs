@@ -253,6 +253,73 @@ fn appended_agy_lines_parse_only_new_bytes() {
 }
 
 #[test]
+fn appended_agy_workspace_backfills_previously_unattributed_events() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let agy_dir = home
+        .path()
+        .join(".gemini/antigravity-acp/brain/conv-1/.system_generated/logs");
+    fs::create_dir_all(&agy_dir).unwrap();
+    let transcript = agy_dir.join("transcript.jsonl");
+
+    let initial = agy_line("gemini-4-neon-medium", 120, 30);
+    fs::write(&transcript, &initial).unwrap();
+
+    let (first, _) = sources::collect_with_stats(&roots);
+    let first_agy = first.iter().find(|s| s.harness == Harness::Agy).unwrap();
+    assert_eq!(first_agy.events.len(), 1);
+    assert_eq!(first_agy.events[0].project, "unattributed");
+
+    let with_workspace = serde_json::json!({
+        "type": "PLANNER_RESPONSE",
+        "created_at": TS,
+        "model": "gemini-4-neon-medium",
+        "input_tokens": 80,
+        "output_tokens": 15,
+        "cache_read_tokens": 20,
+        "tool_calls": [
+            { "name": "read_file", "args": { "Path": "\"/work/demo/Cargo.toml\"" } }
+        ]
+    })
+    .to_string()
+        + "\n";
+    {
+        let mut file = OpenOptions::new().append(true).open(&transcript).unwrap();
+        file.write_all(with_workspace.as_bytes()).unwrap();
+    }
+
+    let (second, second_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(second_stats.files_incremental, 1);
+    assert_eq!(second_stats.bytes_parsed, with_workspace.len() as u64);
+    let second_agy = second.iter().find(|s| s.harness == Harness::Agy).unwrap();
+    let projects: Vec<&str> = second_agy
+        .events
+        .iter()
+        .map(|e| e.project.as_str())
+        .collect();
+    assert_eq!(projects, vec!["/work/demo", "/work/demo"]);
+
+    let third_line = agy_line("gemini-4-neon-medium", 50, 10);
+    {
+        let mut file = OpenOptions::new().append(true).open(&transcript).unwrap();
+        file.write_all(third_line.as_bytes()).unwrap();
+    }
+
+    let (third, third_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(third_stats.files_incremental, 1);
+    assert_eq!(third_stats.bytes_parsed, third_line.len() as u64);
+    let third_agy = third.iter().find(|s| s.harness == Harness::Agy).unwrap();
+    let projects: Vec<&str> = third_agy
+        .events
+        .iter()
+        .map(|e| e.project.as_str())
+        .collect();
+    assert_eq!(projects, vec!["/work/demo", "/work/demo", "/work/demo"]);
+}
+
+#[test]
 fn truncated_file_triggers_full_reparse() {
     let home = tempfile::tempdir().unwrap();
     let roots = Roots {
