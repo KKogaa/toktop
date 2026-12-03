@@ -21,4 +21,4 @@ opencode: not found
 
 
 
-1-5 window  p projects  t tokens  h headroom  r route  ? help  q quit
+j/k select  Enter models  1-5 window  p projects  h headroom  ? help  q quit

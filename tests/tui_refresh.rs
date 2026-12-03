@@ -142,7 +142,7 @@ fn new_usage_written_to_disk_appears_on_next_refresh_without_keypress() {
         home: home.path().to_path_buf(),
     };
     let mut app = App {
-        view: toktop::tui::View::Overview,
+        view: toktop::tui::View::Models,
         ..App::default()
     };
     let mut collector = Collector::new(roots.clone(), Duration::from_secs(5));
@@ -178,13 +178,18 @@ fn new_usage_written_to_disk_appears_on_next_refresh_without_keypress() {
     assert!(app.stale.is_empty());
 }
 
+fn screen_for(app: &mut App, harness: Harness, width: u16, roots: &Roots) -> String {
+    app.models.harness = harness;
+    screen(width, 18, app, roots)
+}
+
 #[test]
 fn failing_harness_shows_stale_marker_while_other_harnesses_update_and_recovers() {
     let roots = Roots {
         home: PathBuf::from("/synthetic-home"),
     };
     let mut app = App {
-        view: toktop::tui::View::Overview,
+        view: toktop::tui::View::Models,
         ..App::default()
     };
 
@@ -213,7 +218,7 @@ fn failing_harness_shows_stale_marker_while_other_harnesses_update_and_recovers(
     ]);
     assert!(app.stale.is_empty());
     let initial = screen(90, 18, &app, &roots);
-    assert!(!initial.contains("[stale]"), "unexpected stale:\n{initial}");
+    assert!(!initial.contains("stale"), "unexpected stale:\n{initial}");
 
     // Second refresh: Claude Code and agy get new usage, OpenCode fails.
     app.apply_refresh(vec![
@@ -241,20 +246,22 @@ fn failing_harness_shows_stale_marker_while_other_harnesses_update_and_recovers(
     assert!(app.stale.contains(&Harness::Opencode));
 
     for width in [tui::MIN_WIDTH, 90] {
-        let rendered = screen(width, 18, &app, &roots);
+        let claude = screen_for(&mut app, Harness::ClaudeCode, width, &roots);
         assert!(
-            rendered.contains("300"),
-            "claude-code did not update:\n{rendered}"
+            claude.contains("300"),
+            "claude-code did not update:\n{claude}"
         );
-        assert!(rendered.contains("80"), "agy did not update:\n{rendered}");
+        assert!(!claude.contains("stale"), "{claude}");
+        let agy = screen_for(&mut app, Harness::Agy, width, &roots);
+        assert!(agy.contains("80"), "agy did not update:\n{agy}");
+        let opencode = screen_for(&mut app, Harness::Opencode, width, &roots);
         assert!(
-            rendered.contains("200"),
-            "opencode lost cached data:\n{rendered}"
+            opencode.contains("200"),
+            "opencode lost cached data:\n{opencode}"
         );
-        assert_eq!(
-            rendered.matches("[stale]").count(),
-            1,
-            "expected exactly one [stale] marker at width {width}:\n{rendered}"
+        assert!(
+            opencode.contains("stale"),
+            "expected the stale marker at width {width}:\n{opencode}"
         );
     }
 
@@ -284,13 +291,13 @@ fn failing_harness_shows_stale_marker_while_other_harnesses_update_and_recovers(
     ]);
 
     assert!(app.stale.is_empty());
-    let recovered = screen(90, 18, &app, &roots);
+    let recovered = screen_for(&mut app, Harness::Opencode, 90, &roots);
     assert!(
         recovered.contains("400"),
         "opencode did not recover:\n{recovered}"
     );
     assert!(
-        !recovered.contains("[stale]"),
+        !recovered.contains("stale"),
         "stale marker did not clear:\n{recovered}"
     );
 }
@@ -315,7 +322,7 @@ fn corrupt_opencode_db_marks_only_opencode_stale_while_claude_still_loads() {
     };
     let results = refresh::collect_all(&roots);
     let mut app = App {
-        view: toktop::tui::View::Overview,
+        view: toktop::tui::View::Models,
         ..App::default()
     };
     app.apply_refresh(results);
@@ -324,14 +331,16 @@ fn corrupt_opencode_db_marks_only_opencode_stale_while_claude_still_loads() {
     assert!(!app.stale.contains(&Harness::ClaudeCode));
 
     for width in [tui::MIN_WIDTH, 90] {
-        let rendered = screen(width, 16, &app, &roots);
+        let claude = screen_for(&mut app, Harness::ClaudeCode, width, &roots);
         assert!(
-            rendered.contains("125"),
-            "claude-code missing at width {width}:\n{rendered}"
+            claude.contains("125"),
+            "claude-code missing at width {width}:\n{claude}"
         );
+        assert!(!claude.contains("stale"), "{claude}");
+        let opencode = screen_for(&mut app, Harness::Opencode, width, &roots);
         assert!(
-            rendered.contains("[stale]"),
-            "stale marker missing at width {width}:\n{rendered}"
+            opencode.contains("stale"),
+            "stale marker missing at width {width}:\n{opencode}"
         );
     }
 }

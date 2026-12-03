@@ -7,4 +7,4 @@ Log in to claude and agy, then wait a moment.
 
 No usage data found. Searched:
 
-1-5 window  p projects  t tokens  ? help  q quit
+j/k select  Enter models  1-5 window  ? help  q quit

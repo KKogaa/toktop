@@ -33,11 +33,28 @@ pub struct HomeInput<'a> {
     pub utc_offset_secs: i32,
     /// 0%-left suggestion, its confirmation prompt and the last `fleet-route mark` result.
     pub exhausted: &'a ExhaustedState,
+    /// Highlighted gauge row; Enter opens its harness in the models view.
+    pub selected: usize,
 }
 
 /// Footer keys; the least useful go first when the terminal narrows.
 fn keys() -> Vec<Key> {
-    super::keymap_keys()
+    let mut keys = vec![Key::new("j/k", "select", 2), Key::new("Enter", "models", 2)];
+    keys.extend(super::keymap_keys());
+    keys
+}
+
+/// Number of gauge rows: one per quota window of every snapshot.
+pub fn gauge_count(quota: &[QuotaSnapshot]) -> usize {
+    quota.iter().map(|s| s.windows.len()).sum()
+}
+
+/// The harness whose gauge row is number `index`.
+pub fn harness_at(quota: &[QuotaSnapshot], index: usize) -> Option<Harness> {
+    quota
+        .iter()
+        .flat_map(|s| s.windows.iter().map(move |_| s.harness))
+        .nth(index)
 }
 
 /// Quota state of one window: warn from the default threshold, exhausted at 100% used.
@@ -88,6 +105,7 @@ fn window_label(window: QuotaWindow) -> &'static str {
 /// One gauge row, already formatted, plus whether it belongs to a stale snapshot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HomeGauge {
+    pub harness: Harness,
     pub label: String,
     pub percent_left: Option<f64>,
     pub resets_in: Option<String>,
@@ -120,6 +138,7 @@ pub fn gauges(
                 .filter(|t| *t > now_ms)
                 .map(|t| format_span(t - now_ms));
             rows.push(HomeGauge {
+                harness: snap.harness,
                 label: format!("{name} {}", window_label(w.window)),
                 percent_left: w.left_pct(),
                 resets_in,
@@ -349,8 +368,14 @@ pub fn body_lines(input: &HomeInput, width: u16, height: u16) -> Vec<Line<'stati
             .map(|q| q.windows.len())
             .sum()
     });
+    let selected = input.selected.min(rows.len().saturating_sub(1));
     for (i, row) in rows.iter().enumerate() {
-        lines.push(gauge_line(
+        let gutter = if i == selected {
+            Span::styled("> ", theme::style(Tone::Selected))
+        } else {
+            Span::raw("  ")
+        };
+        let gauge = gauge_line(
             &GaugeRow {
                 label: &row.label,
                 percent_left: row.percent_left,
@@ -358,8 +383,13 @@ pub fn body_lines(input: &HomeInput, width: u16, height: u16) -> Vec<Line<'stati
                 tone: row.tone,
                 as_of: row.as_of.as_deref(),
             },
-            width,
+            width.saturating_sub(2),
             label_width,
+        );
+        lines.push(Line::from(
+            std::iter::once(gutter)
+                .chain(gauge.spans)
+                .collect::<Vec<_>>(),
         ));
         for (_, note) in notes.iter().filter(|(after, _)| *after == i + 1) {
             let text = format!("  {} {note}", Tone::Stale.symbol());

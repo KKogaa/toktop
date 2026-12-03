@@ -6,9 +6,9 @@ use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use toktop::fleet::FleetPaths;
 use toktop::sources::{self, CollectedSource, Harness, Roots, Status};
-use toktop::tui::overview::{self, empty_state, format_tokens, has_no_data, OverviewRow};
+use toktop::tui::overview::{empty_state, format_tokens, has_no_data};
 use toktop::tui::{self, action_for, Action, App, Outcome, View, KEYMAP};
-use toktop::usage::{parse_timestamp_ms, UsageEvent, UsageTotals, Window};
+use toktop::usage::{parse_timestamp_ms, UsageEvent, Window};
 
 const HOUR: i64 = 3_600_000;
 
@@ -74,15 +74,6 @@ fn sample() -> Vec<CollectedSource> {
     ]
 }
 
-fn totals(input: u64) -> UsageTotals {
-    UsageTotals {
-        input,
-        output: input * 2,
-        cache_read: input * 3,
-        cache_write: input * 4,
-    }
-}
-
 fn screen(width: u16, height: u16, app: &App, roots: &Roots) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     let fleet_paths = FleetPaths::from_env(roots);
@@ -103,64 +94,6 @@ fn timestamps_helper_counts_back_whole_hours() {
     assert_eq!(ts(1), "2026-01-19T23:00:00Z");
     assert_eq!(ts(24), "2026-01-19T00:00:00Z");
     assert_eq!(parse_timestamp_ms(&ts(240)), Some(now() - 240 * HOUR));
-}
-
-#[test]
-fn rows_group_models_and_totals_by_harness_for_the_window() {
-    let rows = overview::rows(&sample(), Window::H24, now());
-    assert_eq!(
-        rows,
-        vec![
-            OverviewRow::Model {
-                harness: Harness::ClaudeCode,
-                model: "claude-opus-4".to_owned(),
-                totals: totals(150),
-            },
-            OverviewRow::Total {
-                harness: Harness::ClaudeCode,
-                totals: totals(150),
-            },
-            OverviewRow::Status {
-                harness: Harness::Agy,
-                note: "not found".to_owned(),
-            },
-            OverviewRow::Status {
-                harness: Harness::Opencode,
-                note: "no usage in 24h".to_owned(),
-            },
-        ]
-    );
-}
-
-#[test]
-fn wider_windows_include_older_models() {
-    let rows = overview::rows(&sample(), Window::All, now());
-    let models: Vec<&str> = rows
-        .iter()
-        .filter_map(|row| match row {
-            OverviewRow::Model { model, .. } => Some(model.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(models, ["claude-opus-4", "claude-sonnet-4", "gpt-5"]);
-    assert!(rows.contains(&OverviewRow::Total {
-        harness: Harness::ClaudeCode,
-        totals: totals(160),
-    }));
-}
-
-#[test]
-fn unsupported_schema_row_carries_its_hint() {
-    let mut opencode = source(Harness::Opencode, Status::UnsupportedSchema, Vec::new());
-    opencode.hint = Some("upgrade toktop".to_owned());
-    let rows = overview::rows(&[opencode], Window::All, now());
-    assert_eq!(
-        rows,
-        vec![OverviewRow::Status {
-            harness: Harness::Opencode,
-            note: "unsupported schema: upgrade toktop".to_owned(),
-        }]
-    );
 }
 
 #[test]
@@ -221,7 +154,7 @@ fn keymap_binds_each_key_once() {
     }
     assert_eq!(
         tui::key_hint(),
-        "1-5 window  [ ] cycle  p projects  t tokens  h headroom  r route  ? help  q quit"
+        "1-5 window  [ ] cycle  p projects  h headroom  r route  ? help  q quit"
     );
 }
 
@@ -259,27 +192,27 @@ fn empty_state_shows_found_sources_without_events() {
 }
 
 #[test]
-fn dashboard_renders_the_table_for_the_selected_window() {
+fn models_view_renders_the_table_for_the_selected_window() {
     let roots = Roots {
         home: PathBuf::from("/synthetic-home"),
     };
     let app = App {
-        view: View::Overview,
+        view: View::Models,
         collected: Some(sample()),
         ..App::default()
     };
     let day = screen(90, 16, &app, &roots);
     for expected in [
-        "harness",
-        "cache rd",
-        "claude-code",
+        "models: claude-code",
+        "model",
+        "input",
+        "output",
+        "cost",
+        "cache",
         "claude-opus-4",
         "total",
         "150",
-        "not found",
-        "no usage in 24h",
         "1-5 window",
-        "h headroom",
     ] {
         assert!(day.contains(expected), "{expected:?} missing:\n{day}");
     }
@@ -290,6 +223,15 @@ fn dashboard_renders_the_table_for_the_selected_window() {
         ..app
     };
     assert!(screen(90, 16, &app, &roots).contains("claude-sonnet-4"));
+
+    let idle = App {
+        models: tui::models::ModelsState {
+            harness: Harness::Opencode,
+        },
+        ..app
+    };
+    let idle = screen(90, 16, &idle, &roots);
+    assert!(idle.contains("No opencode usage in 7d."), "{idle}");
 }
 
 #[test]
@@ -308,7 +250,6 @@ fn dashboard_renders_the_empty_state_and_loading_text() {
     let empty = screen(200, 20, &app, &roots);
     assert!(empty.contains("No usage data found"), "{empty}");
     assert!(empty.contains("opencode: not found"), "{empty}");
-    assert!(!empty.contains("cache rd"), "no table when empty:\n{empty}");
 }
 
 #[test]
@@ -317,7 +258,7 @@ fn small_terminal_shows_only_the_resize_hint() {
         home: PathBuf::from("/synthetic-home"),
     };
     let app = App {
-        view: View::Overview,
+        view: View::Models,
         collected: Some(sample()),
         ..App::default()
     };
@@ -341,7 +282,7 @@ fn small_terminal_shows_only_the_resize_hint() {
     let fits = screen(tui::MIN_WIDTH, tui::MIN_HEIGHT, &app, &roots);
     assert!(!fits.contains("terminal too small"), "{fits}");
     assert!(fits.contains("claude-opus"), "{fits}");
-    assert!(fits.contains("cache wr"), "last column clipped:\n{fits}");
+    assert!(fits.contains("cache"), "last column clipped:\n{fits}");
 }
 
 #[test]

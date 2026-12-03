@@ -16,7 +16,7 @@ use toktop::quota::{QuotaSnapshot, QuotaWindow, WindowQuota};
 use toktop::sources::{CollectedSource, Harness, Roots, Status};
 use toktop::tui::theme::Tone;
 use toktop::tui::widgets::{gauge_line, GaugeRow};
-use toktop::tui::{self, App, View};
+use toktop::tui::{self, App, Outcome, View};
 use toktop::usage::{parse_timestamp_ms, UsageEvent, Window};
 
 fn now() -> i64 {
@@ -212,9 +212,128 @@ fn check_all_sizes(name: &str, app: &App) {
     }
 }
 
+fn models_collected() -> Vec<CollectedSource> {
+    let mut data = collected();
+    let long = "claude-sonnet-4-5-20250929-extended-thinking-preview";
+    data[0].events.push(event(
+        Harness::ClaudeCode,
+        long,
+        "/work/big",
+        "s-5",
+        3,
+        2_000,
+    ));
+    data[0].events.push(event(
+        Harness::ClaudeCode,
+        "mystery-model",
+        "/work/big",
+        "s-6",
+        2,
+        1_000,
+    ));
+    data
+}
+
+fn models_app(harness: Harness) -> App {
+    App {
+        view: View::Models,
+        models: toktop::tui::models::ModelsState { harness },
+        collected: Some(models_collected()),
+        ..App::default()
+    }
+}
+
 #[test]
-fn overview_golden_frames() {
-    check_all_sizes("overview", &app(View::Overview));
+fn models_golden_frames() {
+    check_all_sizes("models", &models_app(Harness::ClaudeCode));
+}
+
+#[test]
+fn models_empty_window_golden_frames() {
+    let mut a = models_app(Harness::ClaudeCode);
+    a.window = Window::H5;
+    a.collected = Some(collected());
+    check_all_sizes("models_empty", &a);
+}
+
+#[test]
+fn models_not_found_golden_frames() {
+    check_all_sizes("models_not_found", &models_app(Harness::Agy));
+}
+
+#[test]
+fn models_long_names_are_shortened_and_numbers_stay_aligned() {
+    let a = models_app(Harness::ClaudeCode);
+    let text = frame(&a, 60, 24);
+    let rows: Vec<&str> = text.lines().filter(|l| l.contains('%')).collect();
+    assert!(rows.len() >= 3, "{text}");
+    assert!(text.contains('…'), "{text}");
+    assert!(!text.contains("extended-thinking-preview"), "{text}");
+    let widths: Vec<usize> = rows.iter().map(|l| l.chars().count()).collect();
+    assert!(widths.windows(2).all(|w| w[0] == w[1]), "{text}");
+}
+
+#[test]
+fn models_keeps_total_and_footnote_when_rows_do_not_fit() {
+    let mut a = models_app(Harness::ClaudeCode);
+    a.collected.as_mut().unwrap()[0].events.push(event(
+        Harness::ClaudeCode,
+        "claude-haiku-4",
+        "/work/big",
+        "s-7",
+        2,
+        500,
+    ));
+    let text = frame(&a, 60, 10);
+    assert!(text.contains("total"), "{text}");
+    assert!(text.contains("excl. unpriced"), "{text}");
+}
+
+#[test]
+fn models_costs_flag_unpriced_models() {
+    let text = frame(&models_app(Harness::ClaudeCode), 80, 24);
+    assert!(text.contains("n/a"), "{text}");
+    assert!(text.contains('*'), "{text}");
+}
+
+#[test]
+fn enter_on_a_home_row_opens_that_harness_and_esc_returns() {
+    let mut a = home_app(quota());
+    let rows = toktop::tui::home::gauge_count(&a.quota);
+    assert!(rows >= 3);
+    a.handle_key_at(KeyCode::Char('j'), now());
+    a.handle_key_at(KeyCode::Down, now());
+    a.handle_key_at(KeyCode::Char('k'), now());
+    assert_eq!(a.home_selected, 1);
+    for _ in 0..rows * 2 {
+        a.handle_key_at(KeyCode::Char('j'), now());
+    }
+    assert_eq!(a.home_selected, rows - 1, "selection stops at the last row");
+    let expected = toktop::tui::home::harness_at(&a.quota, rows - 1).unwrap();
+    a.handle_key_at(KeyCode::Enter, now());
+    assert_eq!(a.view, View::Models);
+    assert_eq!(a.models.harness, expected);
+    a.handle_key_at(KeyCode::Esc, now());
+    assert_eq!(a.view, View::Home);
+    assert_eq!(
+        a.home_selected,
+        rows - 1,
+        "selection survives the round trip"
+    );
+}
+
+#[test]
+fn enter_without_quota_rows_stays_on_home() {
+    let mut a = App::default();
+    assert_eq!(a.handle_key_at(KeyCode::Enter, now()), Outcome::Continue);
+    assert_eq!(a.view, View::Home);
+}
+
+#[test]
+fn home_golden_frames_with_the_second_row_selected() {
+    let mut a = home_app(quota());
+    a.home_selected = 1;
+    check_all_sizes("home_selected", &a);
 }
 
 const HOUR_MS: i64 = 3_600_000;
@@ -353,7 +472,7 @@ fn home_states_are_told_apart_by_symbol() {
     let symbol_of = |needle: &str| {
         text.lines()
             .find(|l| l.contains(needle))
-            .and_then(|l| l.trim_start().chars().next())
+            .and_then(|l| l.chars().nth(2))
             .unwrap()
     };
     assert_eq!(symbol_of("claude 5h"), '●');
@@ -369,15 +488,6 @@ fn home_strip_follows_the_selected_window() {
     assert!(five.contains("5h    cost"), "{five}");
     a.window = Window::All;
     assert!(frame(&a, 80, 24).contains("all   cost"));
-}
-
-#[test]
-fn t_reaches_the_token_table_and_back() {
-    let mut a = App::default();
-    a.handle_key_at(KeyCode::Char('t'), now());
-    assert_eq!(a.view, View::Overview);
-    a.handle_key_at(KeyCode::Char('t'), now());
-    assert_eq!(a.view, View::Home);
 }
 
 #[test]
@@ -651,7 +761,7 @@ fn too_small_golden_frame() {
 fn every_view_header_marks_the_selected_window() {
     for view in [
         View::Home,
-        View::Overview,
+        View::Models,
         View::Headroom,
         View::Projects,
         View::Route,
@@ -705,10 +815,10 @@ fn layout_reflows_when_the_terminal_is_resized() {
 }
 
 #[test]
-fn stale_harness_is_marked_in_the_overview() {
-    let mut a = app(View::Overview);
+fn stale_harness_is_marked_in_the_models_title() {
+    let mut a = models_app(Harness::Opencode);
     a.stale = HashSet::from([Harness::Opencode]);
-    assert!(frame(&a, 60, 24).contains("[stale]"));
+    assert!(frame(&a, 60, 24).contains("stale"));
 }
 
 fn gauge_frame(width: u16) -> String {

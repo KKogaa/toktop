@@ -19,6 +19,7 @@ pub mod exhausted;
 pub mod headroom;
 pub mod help;
 pub mod home;
+pub mod models;
 pub mod overview;
 pub mod projects;
 pub mod refresh;
@@ -43,8 +44,8 @@ pub enum View {
     /// The quota cockpit.
     #[default]
     Home,
-    /// Per-model token table, kept until the models view lands.
-    Overview,
+    /// One harness's models, opened from a home row with Enter.
+    Models,
     Headroom,
     Projects,
     Route,
@@ -54,7 +55,6 @@ pub enum View {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Quit,
-    ToggleTokens,
     ToggleHeadroom,
     ToggleProjects,
     ToggleWorktrees,
@@ -124,7 +124,7 @@ pub const KEYMAP: &[KeyGroup] = &[
     KeyGroup {
         label: "j/k",
         short: "",
-        help: "move up / down in projects, sessions, headroom or route (also Up / Down)",
+        help: "move the selection up / down (also Up / Down)",
         rank: 2,
         bindings: &[
             (KeyCode::Char('k'), Action::MoveUp),
@@ -136,16 +136,9 @@ pub const KEYMAP: &[KeyGroup] = &[
     KeyGroup {
         label: "Enter",
         short: "",
-        help: "open sessions, session details or a role's route chain",
+        help: "open the selected harness, project, session or route chain",
         rank: 2,
         bindings: &[(KeyCode::Enter, Action::Select)],
-    },
-    KeyGroup {
-        label: "t",
-        short: "tokens",
-        help: "toggle the per-model token table",
-        rank: 3,
-        bindings: &[(KeyCode::Char('t'), Action::ToggleTokens)],
     },
     KeyGroup {
         label: "h",
@@ -178,7 +171,7 @@ pub const KEYMAP: &[KeyGroup] = &[
     KeyGroup {
         label: "q",
         short: "quit",
-        help: "quit (Esc backs out of sessions or help first, then quits)",
+        help: "quit (Esc backs out of models, sessions or help first, then quits)",
         rank: 0,
         bindings: &[
             (KeyCode::Char('q'), Action::Quit),
@@ -205,7 +198,7 @@ pub fn key_hint() -> String {
         .join("  ")
 }
 
-/// The footer keys for views that share the global key map (overview and route): every
+/// The footer keys for views that share the global key map (home and route): every
 /// group with a `short` label, ordered as in `KEYMAP`.
 pub fn keymap_keys() -> Vec<chrome::Key> {
     KEYMAP
@@ -232,6 +225,10 @@ pub struct App {
     pub offline: bool,
     /// Local time zone offset from UTC in seconds, for `as of HH:MM`.
     pub utc_offset_secs: i32,
+    /// Highlighted gauge row on the home view; Enter opens that row's harness.
+    pub home_selected: usize,
+    /// Harness listed by the models view.
+    pub models: models::ModelsState,
     /// Selection and session drill-down state for the projects view.
     pub projects: projects::ProjectsState,
     /// Selection, confirmation prompt, and toggle feedback for the headroom view.
@@ -253,6 +250,8 @@ impl Default for App {
             quota: Vec::new(),
             offline: false,
             utc_offset_secs: 0,
+            home_selected: 0,
+            models: models::ModelsState::default(),
             projects: projects::ProjectsState::default(),
             headroom: headroom::HeadroomState::default(),
             exhausted: exhausted::ExhaustedState::default(),
@@ -332,6 +331,10 @@ impl App {
                 return Outcome::Continue;
             }
         }
+        if code == KeyCode::Esc && self.view == View::Models {
+            self.view = View::Home;
+            return Outcome::Continue;
+        }
         if code == KeyCode::Esc && self.view == View::Projects && self.projects.go_back() {
             return Outcome::Continue;
         }
@@ -371,14 +374,6 @@ impl App {
     pub fn apply_at(&mut self, action: Action, now: i64) -> Outcome {
         let window = match action {
             Action::Quit => return Outcome::Quit,
-            Action::ToggleTokens => {
-                self.view = if self.view == View::Overview {
-                    View::Home
-                } else {
-                    View::Overview
-                };
-                return Outcome::Continue;
-            }
             Action::ToggleHeadroom => {
                 self.view = if self.view == View::Headroom {
                     View::Home
@@ -418,6 +413,9 @@ impl App {
                 if self.view == View::Route {
                     self.route.move_up();
                 }
+                if self.view == View::Home {
+                    self.home_selected = self.home_selected.saturating_sub(1);
+                }
                 if self.view == View::Projects {
                     if let Some(collected) = self.collected.as_deref() {
                         self.projects.move_up(collected, self.window, now);
@@ -429,6 +427,10 @@ impl App {
                 if self.view == View::Route {
                     self.route.move_down();
                 }
+                if self.view == View::Home {
+                    let rows = home::gauge_count(&self.quota);
+                    self.home_selected = (self.home_selected + 1).min(rows.saturating_sub(1));
+                }
                 if self.view == View::Projects {
                     if let Some(collected) = self.collected.as_deref() {
                         self.projects.move_down(collected, self.window, now);
@@ -439,6 +441,12 @@ impl App {
             Action::Select => {
                 if self.view == View::Route {
                     self.route.select();
+                }
+                if self.view == View::Home {
+                    if let Some(harness) = home::harness_at(&self.quota, self.home_selected) {
+                        self.models.harness = harness;
+                        self.view = View::Models;
+                    }
                 }
                 if self.view == View::Projects {
                     if let Some(collected) = self.collected.as_deref() {
@@ -513,15 +521,17 @@ fn draw_view(
                     now_ms: now,
                     utc_offset_secs: app.utc_offset_secs,
                     exhausted: &app.exhausted,
+                    selected: app.home_selected,
                 },
             );
         }
-        View::Overview => overview::render(
+        View::Models => models::render(
             frame,
             area,
             app.window,
             app.collected.as_deref(),
-            &app.stale,
+            &app.models,
+            app.stale.contains(&app.models.harness),
             roots,
             now,
         ),

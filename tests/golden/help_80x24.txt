@@ -2,23 +2,23 @@
 
 no quota yet; run without --offline and log in to claude / agy
 
+24h   cost $3.32*  cache 75%  out 126.0k  in 63.0k  * excl. unpriced
 ┌ keys ────────────────────────────────────────────────────────────────────────┐
 │1-5    show 5h, 24h, 7d, 30d or all-time usage                                │
 │[ ]    previous / next window (also Left / Right)                             │
 │p      toggle the usage per project view                                      │
 │w      projects: show worktrees as separate rows or rolled up into their repo │
-│j/k    move up / down in projects, sessions, headroom or route (also Up / Down│
-│Enter  open sessions, session details or a role's route chain                 │
-│t      toggle the per-model token table                                       │
+│j/k    move the selection up / down (also Up / Down)                          │
+│Enter  open the selected harness, project, session or route chain             │
 │h      toggle the fleet-route headroom view                                   │
 │m      mark exhausted: home suggestion or headroom row                        │
 │r      toggle the fleet-route preview view                                    │
 │?      show or hide this key list (Esc closes it too)                         │
-│q      quit (Esc backs out of sessions or help first, then quits)             │
+│q      quit (Esc backs out of models, sessions or help first, then quits)     │
 │                                                                              │
 │Esc or ? closes this help                                                     │
 └──────────────────────────────────────────────────────────────────────────────┘
 
 
 
-1-5 window  p projects  t tokens  h headroom  r route  ? help  q quit
+j/k select  Enter models  1-5 window  p projects  h headroom  ? help  q quit
