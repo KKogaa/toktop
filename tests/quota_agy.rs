@@ -228,3 +228,22 @@ fn a_second_instance_reuses_the_cached_snapshot_without_spawning() {
     assert_eq!(snaps.len(), 3);
     assert!(!snaps[0].stale);
 }
+
+#[test]
+fn a_long_lived_engine_prefers_newer_cached_data_from_another_instance() {
+    let home = TempDir::new().unwrap();
+    let now = now_ms();
+    let a = engine(&home, false, FakeRunner::printing("agy-quota.json"));
+    a.refresh(now);
+    // Another instance fetched later and cached a different reading.
+    let other = fixture("agy-quota.json").replace("0.8,", "0.3,");
+    let b = engine(
+        &home,
+        false,
+        FakeRunner::new(Box::new(move || Ok(output(0, other.clone())))),
+    );
+    std::thread::sleep(Duration::from_millis(5));
+    b.refresh(now + 400_000);
+    let snaps = a.refresh(now + 410_000);
+    assert_eq!(snaps[0].windows[0].left_pct(), Some(30.0));
+}

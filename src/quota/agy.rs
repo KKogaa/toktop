@@ -13,7 +13,7 @@ use crate::sources::{Harness, Roots};
 use crate::usage::{now_ms, parse_timestamp_ms};
 
 const SOURCE: &str = "agy-quota";
-const PLACEHOLDER_GROUPS: [&str; 2] = ["Gemini Models", "Claude and GPT models"];
+const PLACEHOLDER_GROUP: &str = "Gemini Models";
 
 #[derive(Debug)]
 pub struct AgyQuota {
@@ -78,7 +78,9 @@ fn window_from_bucket(window: QuotaWindow, bucket: &Bucket) -> WindowQuota {
         .filter(|f| f.is_finite())
         .map(|f| f.clamp(0.0, 1.0));
     let used_pct = match left {
-        Some(f) if !disabled && (resets_at_ms.is_some() || f < 1.0) => Some((1.0 - f) * 100.0),
+        Some(f) if !disabled && (resets_at_ms.is_some() || f < 1.0) => {
+            Some(((1.0 - f) * 1e6).round() / 1e4)
+        }
         _ => None,
     };
     WindowQuota {
@@ -137,7 +139,7 @@ impl QuotaProvider for AgyQuota {
     }
 
     fn placeholder(&self) -> QuotaSnapshot {
-        QuotaSnapshot::unknown(Harness::Agy, PLACEHOLDER_GROUPS[0], SOURCE)
+        QuotaSnapshot::unknown(Harness::Agy, PLACEHOLDER_GROUP, SOURCE)
     }
 
     fn read(&self, _roots: &Roots) -> Result<Vec<QuotaSnapshot>, String> {

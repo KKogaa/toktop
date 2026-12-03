@@ -241,7 +241,14 @@ impl QuotaEngine {
         entry: &StoreEntry,
     ) -> (Vec<QuotaSnapshot>, Option<String>) {
         match provider.read(&self.roots) {
-            Ok(snaps) if !snaps.is_empty() => (snaps, None),
+            Ok(snaps) if !snaps.is_empty() => {
+                let newest = |s: &[QuotaSnapshot]| s.iter().filter_map(|q| q.fetched_at_ms).max();
+                if newest(&entry.snapshots) > newest(&snaps) {
+                    (entry.snapshots.clone(), None)
+                } else {
+                    (snaps, None)
+                }
+            }
             Ok(_) => (entry.snapshots.clone(), None),
             Err(err) => (entry.snapshots.clone(), Some(err)),
         }
