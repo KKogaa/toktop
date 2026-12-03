@@ -270,6 +270,9 @@ impl App {
             Action::NextWindow => step_window(self.window, 1),
         };
         self.window = window;
+        if let Some(drilldown) = &mut self.projects.drilldown {
+            drilldown.detail_session = None;
+        }
         Outcome::Refresh
     }
 

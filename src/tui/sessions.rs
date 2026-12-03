@@ -18,6 +18,7 @@ const DETAIL_HINT: &str = " Esc back  1-5 window  ? help  q quit ";
 pub fn format_start_time(timestamp: &str) -> String {
     let bytes = timestamp.as_bytes();
     if bytes.len() >= 16
+        && bytes[..16].is_ascii()
         && bytes[4] == b'-'
         && bytes[7] == b'-'
         && matches!(bytes[10], b'T' | b't')

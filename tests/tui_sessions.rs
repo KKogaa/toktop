@@ -522,3 +522,94 @@ fn sessions_view_uses_pricing_toml_overrides() {
     assert!(out.contains("$2.00"), "override price missing:\n{out}");
     assert!(!out.contains("n/a"), "unexpected n/a:\n{out}");
 }
+
+#[test]
+fn window_switch_from_session_detail_clears_stale_detail_and_keeps_navigation_working() {
+    let roots = Roots {
+        home: PathBuf::from("/synthetic-home"),
+    };
+    let collected = vec![source(
+        Harness::ClaudeCode,
+        vec![
+            event(
+                Harness::ClaudeCode,
+                "/work/big",
+                "s-recent-1",
+                "claude-opus-5-5",
+                1,
+                500_000,
+            ),
+            event(
+                Harness::ClaudeCode,
+                "/work/big",
+                "s-recent-2",
+                "claude-sonnet-4",
+                2,
+                300_000,
+            ),
+            event(
+                Harness::ClaudeCode,
+                "/work/big",
+                "s-old",
+                "claude-sonnet-4",
+                10,
+                100_000,
+            ),
+        ],
+    )];
+    let mut app = App {
+        view: View::Projects,
+        window: Window::H24,
+        collected: Some(collected),
+        ..App::default()
+    };
+
+    // Open /work/big, select s-old (3rd row), and open its detail view.
+    app.handle_key_at(KeyCode::Enter, now());
+    app.handle_key_at(KeyCode::Down, now());
+    app.handle_key_at(KeyCode::Down, now());
+    app.handle_key_at(KeyCode::Enter, now());
+    assert!(app
+        .projects
+        .drilldown
+        .as_ref()
+        .and_then(|d| d.detail_session.as_ref())
+        .is_some());
+
+    // Switch to 5h (s-old falls out of window): detail_session must clear so navigation works.
+    assert_eq!(
+        app.handle_key_at(KeyCode::Char('1'), now()),
+        Outcome::Refresh
+    );
+    assert_eq!(app.window, Window::H5);
+    assert!(app
+        .projects
+        .drilldown
+        .as_ref()
+        .and_then(|d| d.detail_session.as_ref())
+        .is_none());
+
+    // j/Down moves selection in the 5h sessions list without being frozen.
+    app.handle_key_at(KeyCode::Down, now());
+    assert_eq!(
+        app.projects
+            .drilldown
+            .as_ref()
+            .and_then(|d| d.selected_session.as_ref())
+            .map(|(id, _)| id.as_str()),
+        Some("s-recent-2")
+    );
+
+    // One Esc returns cleanly to projects view.
+    assert_eq!(app.handle_key_at(KeyCode::Esc, now()), Outcome::Continue);
+    assert!(app.projects.drilldown.is_none());
+    let out = screen(100, 14, &app, &roots);
+    assert!(out.contains("toktop projects"), "{out}");
+}
+
+#[test]
+fn format_start_time_handles_malformed_non_ascii_timestamps_without_panicking() {
+    assert_eq!(format_start_time("2026-01-19T12:0é"), "2026-01-19T12:0é");
+    assert_eq!(format_start_time(""), "-");
+    assert_eq!(format_start_time("not-a-timestamp"), "not-a-timestamp");
+}
