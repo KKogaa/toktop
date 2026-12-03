@@ -96,6 +96,9 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Print one line for a tmux status bar: quota left per harness and the 24h cost.
+    /// Reads the quota cache and local logs only; never starts claude or agy.
+    Status,
     /// Print which model fleet-route would pick for each role and its fallback chain.
     Route {
         /// Print machine-readable JSON instead of a table.
@@ -322,6 +325,26 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             } else {
                 write_quota_table(&mut out, &snapshots, now)?;
             }
+            Ok(())
+        }
+        Some(Command::Status) => {
+            let now = now_ms();
+            let (prices, _) = Prices::load_or_builtin(&config_path(&roots));
+            let snapshots =
+                QuotaEngine::with_default_providers(roots.clone(), quota_config).snapshots(now);
+            let cost: f64 = sources::collect(&roots)
+                .iter()
+                .flat_map(|src| {
+                    src.status_for_window_with_prices(Window::H24, now, &prices)
+                        .usage
+                })
+                .filter_map(|m| m.cost_usd)
+                .sum();
+            writeln!(
+                std::io::stdout().lock(),
+                "{}",
+                crate::status::line(&snapshots, cost)
+            )?;
             Ok(())
         }
         Some(Command::Summary { json, window }) => {
