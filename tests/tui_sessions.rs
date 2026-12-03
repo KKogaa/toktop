@@ -203,21 +203,21 @@ fn enter_on_selected_project_lists_sessions_with_start_harness_model_tokens_cost
     for expected in [
         "toktop sessions: big",
         "start",
-        "harness",
+        "session",
         "model",
         "tokens",
-        "est. cost",
-        "2026-01-19 20:00",
-        "claude-code",
+        "cache",
+        "01-19 20:00",
+        "cc",
         "claude-opus-5-5 (+1)",
         "1.0M",
         "$3.80",
-        "2026-01-19 19:00",
+        "01-19 19:00",
         "agy",
         "gemini-4-neon-high",
         "400.0k",
         "n/a",
-        "2026-01-19 21:00",
+        "01-19 21:00",
         "claude-sonnet-4",
         "300.0k",
         "$0.90",
@@ -226,20 +226,17 @@ fn enter_on_selected_project_lists_sessions_with_start_harness_model_tokens_cost
         assert!(out.contains(expected), "{expected:?} missing:\n{out}");
     }
 
-    // Sessions sorted by total tokens descending: 1.0M -> 400.0k -> 300.0k.
+    // Sessions sorted newest start first: 21:00 (300.0k) -> 20:00 (1.0M) -> 19:00 (400.0k).
     let pos_1m = out.find("1.0M").unwrap();
     let pos_400k = out.find("400.0k").unwrap();
     let pos_300k = out.find("300.0k").unwrap();
-    assert!(
-        pos_1m < pos_400k && pos_400k < pos_300k,
-        "bad order:\n{out}"
-    );
+    assert!(pos_300k < pos_1m && pos_1m < pos_400k, "bad order:\n{out}");
 
     // Fits inside minimum terminal dimensions without clipping.
     let min_out = screen(tui::MIN_WIDTH, tui::MIN_HEIGHT, &app, &roots);
     assert!(!min_out.contains("terminal too small"), "{min_out}");
-    assert!(min_out.contains("est. cost"), "{min_out}");
-    assert!(min_out.contains("claude-code"), "{min_out}");
+    assert!(min_out.contains("cache"), "{min_out}");
+    assert!(min_out.contains("cc"), "{min_out}");
 }
 
 #[test]
