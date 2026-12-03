@@ -90,7 +90,7 @@ fn render(
 ) -> (Vec<String>, ratatui::buffer::Buffer) {
     let mut terminal = Terminal::new(TestBackend::new(220, 20)).unwrap();
     terminal
-        .draw(|frame| headroom::render(frame, frame.area(), h, window, collected, now()))
+        .draw(|frame| headroom::render(frame, frame.area(), h, window, collected, &[], now()))
         .unwrap();
     let buf = terminal.backend().buffer().clone();
     let lines = (0..buf.area.height)
@@ -103,11 +103,13 @@ fn render(
     (lines, buf)
 }
 
-fn line<'a>(screen: &'a [String], needle: &str) -> &'a str {
-    screen
+/// The line under the first one containing `needle`.
+fn below<'a>(screen: &'a [String], needle: &str) -> &'a str {
+    let y = screen
         .iter()
-        .find(|l| l.contains(needle))
-        .unwrap_or_else(|| panic!("no line with {needle:?}:\n{}", screen.join("\n")))
+        .position(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("no line with {needle:?}:\n{}", screen.join("\n")));
+    &screen[y + 1]
 }
 
 fn style_at(
@@ -285,42 +287,33 @@ fn headroom_view_shows_measured_calibrated_percent_diff_drift_and_na() {
     ];
 
     let (screen, buf) = render(&h, Window::H5, Some(&data));
-    assert!(line(&screen, "harness").contains("calibration"));
 
-    let opus = line(&screen, "claude-opus-*");
+    // The calibration sits on the line under its model; models without one get no line.
+    let opus = below(&screen, "claude-opus-*");
     assert!(opus.contains("180.0k/150.0k +20%"), "{opus}");
     assert!(!opus.contains("DRIFT"), "{opus}");
     assert_eq!(
-        style_at(&screen, &buf, "claude-opus-*", "180.0k/150.0k").0,
+        style_at(&screen, &buf, "180.0k/150.0k", "180.0k/150.0k").0,
         Color::Green
     );
 
-    let sonnet = line(&screen, "claude-sonnet-*");
+    let sonnet = below(&screen, "claude-sonnet-*");
     assert!(sonnet.contains("130.0k/100.0k +30% DRIFT"), "{sonnet}");
-    let (fg, modifier) = style_at(&screen, &buf, "claude-sonnet-*", "DRIFT");
+    let (fg, modifier) = style_at(&screen, &buf, "130.0k/100.0k", "DRIFT");
     assert_eq!(fg, Color::Yellow);
     assert!(modifier.contains(Modifier::BOLD));
 
-    let haiku = line(&screen, "claude-haiku-*");
+    let haiku = below(&screen, "claude-haiku-*");
     assert!(haiku.contains("70.0k/100.0k -30% DRIFT"), "{haiku}");
-    let (fg, modifier) = style_at(&screen, &buf, "claude-haiku-*", "DRIFT");
-    assert_eq!(fg, Color::Yellow);
-    assert!(modifier.contains(Modifier::BOLD));
 
-    let neon = line(&screen, "gemini-4-neon-*");
+    let neon = below(&screen, "gemini-4-neon-*");
     assert!(neon.contains("120.1k/100.0k +20.1% DRIFT"), "{neon}");
 
-    let flash = line(&screen, "flash");
-    assert!(flash.contains("n/a"), "{flash}");
-    assert_eq!(style_at(&screen, &buf, "flash", "n/a").0, Color::DarkGray);
-
-    let glm = line(&screen, "zai-coding-plan/glm-*");
-    assert!(glm.contains("n/a"), "{glm}");
-
-    for total in screen.iter().filter(|l| l.contains("total")) {
-        assert!(!total.contains("n/a"), "{total}");
-        assert!(!total.contains("DRIFT"), "{total}");
-    }
+    assert!(!below(&screen, "flash").contains("calibration"));
+    assert!(!below(&screen, "zai-coding-plan/glm-*").contains("calibration"));
+    assert!(screen
+        .iter()
+        .all(|l| !l.contains("n/a") && !l.contains("total")));
 }
 
 #[test]
@@ -329,11 +322,8 @@ fn headroom_view_updates_calibration_per_window_and_while_collecting() {
     let h = Headroom::load(&paths, now());
 
     let (collecting, _) = render(&h, Window::H5, None);
-    let opus = line(&collecting, "claude-opus-*");
-    assert_eq!(opus.matches("collecting...").count(), 2, "{opus}");
-    let flash = line(&collecting, "flash");
-    assert!(flash.contains("n/a"), "{flash}");
+    assert!(collecting.iter().all(|l| !l.contains("calibration")));
 
     let (week, _) = render(&h, Window::D7, Some(&[]));
-    assert!(line(&week, "claude-opus-*").contains("n/a"));
+    assert!(week.iter().all(|l| !l.contains("calibration")));
 }

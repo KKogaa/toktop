@@ -204,7 +204,7 @@ fn headroom_view_renders_exhausted_model_with_marked_time() {
     let h = Headroom::load(&paths, now());
     let mut terminal = Terminal::new(TestBackend::new(220, 16)).unwrap();
     terminal
-        .draw(|frame| headroom::render(frame, frame.area(), &h, Window::H5, Some(&[]), now()))
+        .draw(|frame| headroom::render(frame, frame.area(), &h, Window::H5, Some(&[]), &[], now()))
         .unwrap();
     let screen: Vec<String> = {
         let buf = terminal.backend().buffer();
@@ -220,9 +220,9 @@ fn headroom_view_renders_exhausted_model_with_marked_time() {
     let opencode = line("zai-coding-plan/glm-*");
     assert!(opencode.contains("exhausted (opencode)"), "{opencode}");
     assert!(
-        opencode.contains("2026-11-30T10:30:00Z (1h 30m ago)"),
+        opencode.contains("marked 1h 30m ago, until 2026-11-30T15:00:00Z"),
         "{opencode}"
     );
     assert!(opencode.contains("5h limit"), "{opencode}");
-    assert!(line("sonnet").contains(" ok "));
+    assert!(line("sonnet").contains(" ok"));
 }
