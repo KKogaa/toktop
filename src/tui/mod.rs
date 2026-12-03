@@ -13,6 +13,7 @@ use crate::fleet::{FleetPaths, Headroom, MarkRunner, RoutePreview, SystemMarkRun
 use crate::sources::{CollectedSource, Harness, Roots};
 use crate::usage::{now_ms, Window};
 
+pub mod chrome;
 pub mod headroom;
 pub mod help;
 pub mod overview;
@@ -20,11 +21,13 @@ pub mod projects;
 pub mod refresh;
 pub mod route;
 pub mod sessions;
+pub mod theme;
+pub mod widgets;
 
 pub use refresh::DEFAULT_REFRESH_SECS;
 
-/// Smallest terminal that fits the overview table and its header without clipping columns.
-pub const MIN_WIDTH: u16 = 72;
+/// Smallest terminal every view renders in: a 60-column tmux split.
+pub const MIN_WIDTH: u16 = 60;
 pub const MIN_HEIGHT: u16 = 10;
 
 /// Redraw at least this often so the headroom view picks up fleet-route changes.
@@ -64,6 +67,8 @@ pub struct KeyGroup {
     pub label: &'static str,
     pub short: &'static str,
     pub help: &'static str,
+    /// Footer drop order: higher ranks are dropped first as the terminal narrows.
+    pub rank: u8,
     pub bindings: &'static [(KeyCode, Action)],
 }
 
@@ -73,6 +78,7 @@ pub const KEYMAP: &[KeyGroup] = &[
         label: "1-5",
         short: "window",
         help: "show 5h, 24h, 7d, 30d or all-time usage",
+        rank: 2,
         bindings: &[
             (KeyCode::Char('1'), Action::SelectWindow(Window::H5)),
             (KeyCode::Char('2'), Action::SelectWindow(Window::H24)),
@@ -85,6 +91,7 @@ pub const KEYMAP: &[KeyGroup] = &[
         label: "[ ]",
         short: "cycle",
         help: "previous / next window (also Left / Right)",
+        rank: 4,
         bindings: &[
             (KeyCode::Char('['), Action::PreviousWindow),
             (KeyCode::Left, Action::PreviousWindow),
@@ -96,12 +103,14 @@ pub const KEYMAP: &[KeyGroup] = &[
         label: "p",
         short: "projects",
         help: "toggle the usage per project view",
+        rank: 3,
         bindings: &[(KeyCode::Char('p'), Action::ToggleProjects)],
     },
     KeyGroup {
         label: "j/k",
         short: "",
         help: "move selection up / down in projects, sessions or headroom (also Up / Down)",
+        rank: 2,
         bindings: &[
             (KeyCode::Char('k'), Action::MoveUp),
             (KeyCode::Up, Action::MoveUp),
@@ -113,36 +122,42 @@ pub const KEYMAP: &[KeyGroup] = &[
         label: "Enter",
         short: "",
         help: "open selected project's sessions or session details",
+        rank: 2,
         bindings: &[(KeyCode::Enter, Action::Select)],
     },
     KeyGroup {
         label: "h",
         short: "headroom",
         help: "toggle the fleet-route headroom view",
+        rank: 3,
         bindings: &[(KeyCode::Char('h'), Action::ToggleHeadroom)],
     },
     KeyGroup {
         label: "m",
         short: "",
         help: "toggle selected model exhausted / ok in headroom",
+        rank: 2,
         bindings: &[(KeyCode::Char('m'), Action::ToggleMark)],
     },
     KeyGroup {
         label: "r",
         short: "route",
         help: "toggle the fleet-route preview view",
+        rank: 3,
         bindings: &[(KeyCode::Char('r'), Action::ToggleRoute)],
     },
     KeyGroup {
         label: "?",
         short: "help",
         help: "show or hide this key list (Esc closes it too)",
+        rank: 1,
         bindings: &[(KeyCode::Char('?'), Action::ToggleHelp)],
     },
     KeyGroup {
         label: "q",
         short: "quit",
         help: "quit (Esc backs out of sessions or help first, then quits)",
+        rank: 0,
         bindings: &[
             (KeyCode::Char('q'), Action::Quit),
             (KeyCode::Esc, Action::Quit),
@@ -166,6 +181,16 @@ pub fn key_hint() -> String {
         .map(|g| format!("{} {}", g.label, g.short))
         .collect::<Vec<_>>()
         .join("  ")
+}
+
+/// The footer keys for views that share the global key map (overview and route): every
+/// group with a `short` label, ordered as in `KEYMAP`.
+pub fn keymap_keys() -> Vec<chrome::Key> {
+    KEYMAP
+        .iter()
+        .filter(|g| !g.short.is_empty())
+        .map(|g| chrome::Key::new(g.label, g.short, g.rank))
+        .collect()
 }
 
 /// Dashboard state the views render from.
@@ -354,19 +379,7 @@ impl App {
     }
 }
 
-/// `window  5h  24h ...` with the selected window highlighted, shown above each view's table.
-pub fn window_tabs(selected: Window) -> Line<'static> {
-    let mut spans = vec![Span::from("window ")];
-    for window in Window::ALL {
-        let label = format!(" {window} ");
-        spans.push(if window == selected {
-            Span::from(label).reversed().bold()
-        } else {
-            Span::from(label)
-        });
-    }
-    Line::from(spans)
-}
+pub use chrome::window_tabs;
 
 fn step_window(window: Window, by: usize) -> Window {
     let all = Window::ALL;
@@ -434,18 +447,20 @@ fn draw_view(
         View::Route => {
             // Re-read on every redraw so a fleet-route change shows on the next refresh.
             let preview = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
-            route::render(frame, area, &preview);
+            route::render(frame, area, &preview, app.window);
         }
     }
 }
 
 fn render_resize_hint(frame: &mut Frame, area: Rect) {
-    let text = vec![
-        Line::from("terminal too small"),
-        Line::from(format!("{}x{}", area.width, area.height)),
-        Line::from(format!("need {MIN_WIDTH}x{MIN_HEIGHT}")),
-    ];
-    let [centered] = Layout::vertical([Constraint::Length(text.len() as u16)])
+    let text = format!(
+        "terminal too small: need {MIN_WIDTH}x{MIN_HEIGHT}, have {}x{}",
+        area.width, area.height
+    );
+    let rows = (text.chars().count() as u16)
+        .div_ceil(area.width.max(1))
+        .max(1);
+    let [centered] = Layout::vertical([Constraint::Length(rows.min(area.height))])
         .flex(Flex::Center)
         .areas(area);
     frame.render_widget(

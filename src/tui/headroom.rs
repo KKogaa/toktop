@@ -2,7 +2,10 @@
 //! the selected window against its harness's limit.
 
 use ratatui::prelude::*;
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
+
+use super::chrome::{self, Key};
+use super::theme::{self, Tone};
 
 use super::overview::format_tokens;
 use crate::fleet::{
@@ -15,8 +18,18 @@ use crate::usage::{parse_timestamp_ms, Window};
 /// Cells in a usage bar.
 const BAR_WIDTH: usize = 10;
 
-const HEADROOM_HINT: &str = " j/k select  m mark ok/exhausted  1-5 window  ? help  q quit ";
-const CONFIRM_HINT: &str = " y/Enter confirm  n/Esc cancel ";
+const HEADROOM_KEYS: &[Key] = &[
+    Key::new("j/k", "select", 1),
+    Key::new("m", "mark", 1),
+    Key::new("1-5", "window", 2),
+    Key::new("h", "back", 3),
+    Key::new("?", "help", 1),
+    Key::new("q", "quit", 0),
+];
+const CONFIRM_KEYS: &[Key] = &[
+    Key::new("y/Enter", "confirm", 0),
+    Key::new("n/Esc", "cancel", 0),
+];
 
 /// Selection, pending confirmation, and last toggle feedback for the headroom view.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -158,17 +171,12 @@ pub fn render_state(
     state: &HeadroomState,
     now_ms: i64,
 ) {
-    let bottom_hint = if state.pending.is_some() {
-        CONFIRM_HINT
+    let keys = if state.pending.is_some() {
+        CONFIRM_KEYS
     } else {
-        HEADROOM_HINT
+        HEADROOM_KEYS
     };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(" toktop headroom ")
-        .title_bottom(bottom_hint);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let inner = chrome::frame(frame, area, "headroom", window, keys);
 
     let width = usize::from(inner.width.max(1));
     let banner: Vec<Line> = if let Some(pending) = &state.pending {
@@ -178,7 +186,7 @@ pub fn render_state(
         );
         wrap(&prompt, width)
             .into_iter()
-            .map(|l| Line::from(l).yellow().bold())
+            .map(|l| Line::from(l).style(theme::style(Tone::Warn)))
             .collect()
     } else if let Some(feedback) = &state.feedback {
         let prefix = if feedback.ok { "ok: " } else { "error: " };
@@ -186,9 +194,9 @@ pub fn render_state(
             .into_iter()
             .map(|l| {
                 if feedback.ok {
-                    Line::from(l).green()
+                    Line::from(l).style(theme::style(Tone::Ok))
                 } else {
-                    Line::from(l).red().bold()
+                    Line::from(l).style(theme::style(Tone::Exhausted))
                 }
             })
             .collect()
@@ -199,10 +207,9 @@ pub fn render_state(
         .notices
         .iter()
         .flat_map(|n| wrap(n, width))
-        .map(|l| Line::from(l).yellow())
+        .map(|l| Line::from(l).style(theme::style(Tone::Warn)))
         .collect();
-    let [tabs_area, table_area, banner_area, footer_area, notice_area] = Layout::vertical([
-        Constraint::Length(2),
+    let [table_area, banner_area, footer_area, notice_area] = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(banner.len() as u16),
         Constraint::Length(1),
@@ -210,7 +217,6 @@ pub fn render_state(
     ])
     .areas(inner);
 
-    frame.render_widget(Paragraph::new(super::window_tabs(window)), tabs_area);
     let usage = collected.map(|c| OutputUsage::from_collected(c, window, now_ms));
     let selected_model = selected_index(&headroom.models, state.selected.as_ref());
     let (table, selected_row) = table(headroom, window, usage.as_ref(), selected_model, now_ms);
@@ -223,7 +229,7 @@ pub fn render_state(
         Paragraph::new(format!(
             "limits are per harness: its models share one {window} output-token cap"
         ))
-        .dark_gray(),
+        .style(theme::style(Tone::Muted)),
         footer_area,
     );
     frame.render_widget(Paragraph::new(notices), notice_area);
@@ -237,7 +243,7 @@ fn table(
     now_ms: i64,
 ) -> (Table<'static>, Option<usize>) {
     let usage_cell = |harness: &str, used: Option<u64>| match used {
-        None => Cell::from(Span::from("collecting...").dark_gray()),
+        None => Cell::from(Span::styled("collecting...", theme::style(Tone::Muted))),
         Some(used) => meter_cell(headroom.meter(harness, used, window)),
     };
     let cal_cell = |harness: &str, model: &str, used: Option<u64>| {
@@ -246,8 +252,8 @@ fn table(
             .get(harness)
             .and_then(|c| c.calibration(model, window));
         match (calibrated, used) {
-            (None, _) => Cell::from(Span::from("n/a").dark_gray()),
-            (Some(_), None) => Cell::from(Span::from("collecting...").dark_gray()),
+            (None, _) => Cell::from(Span::styled("n/a", theme::style(Tone::Muted))),
+            (Some(_), None) => Cell::from(Span::styled("collecting...", theme::style(Tone::Muted))),
             (Some(cal), Some(used)) => calibration_cell(Calibration::new(used, Some(cal))),
         }
     };
@@ -316,7 +322,7 @@ fn table(
         ])
         .bold(),
     )
-    .row_highlight_style(Style::default().reversed())
+    .row_highlight_style(theme::style(Tone::Selected))
     .highlight_symbol("> ");
     (table, selected_row)
 }
@@ -342,9 +348,9 @@ fn meter_cell(meter: Meter) -> Cell<'static> {
                 format_tokens(limit),
             );
             let span = if warning {
-                Span::from(text).yellow().bold()
+                Span::styled(text, theme::style(Tone::Warn))
             } else {
-                Span::from(text).green()
+                Span::styled(text, theme::style(Tone::Ok))
             };
             Cell::from(span)
         }
@@ -353,7 +359,9 @@ fn meter_cell(meter: Meter) -> Cell<'static> {
 
 fn calibration_cell(cal: Calibration) -> Cell<'static> {
     match cal {
-        Calibration::Uncalibrated { .. } => Cell::from(Span::from("n/a").dark_gray()),
+        Calibration::Uncalibrated { .. } => {
+            Cell::from(Span::styled("n/a", theme::style(Tone::Muted)))
+        }
         Calibration::Calibrated {
             measured,
             calibrated,
@@ -375,9 +383,9 @@ fn calibration_cell(cal: Calibration) -> Cell<'static> {
                 )
             };
             let span = if drift {
-                Span::from(text).yellow().bold()
+                Span::styled(text, theme::style(Tone::Warn))
             } else {
-                Span::from(text).green()
+                Span::styled(text, theme::style(Tone::Ok))
             };
             Cell::from(span)
         }
@@ -401,7 +409,7 @@ fn state_cells(
 ) -> (Span<'static>, String, String, String) {
     match availability {
         Availability::Ok => (
-            Span::from("ok").green(),
+            Span::styled("ok", theme::style(Tone::Ok)),
             String::new(),
             String::new(),
             String::new(),
@@ -419,7 +427,7 @@ fn state_cells(
                 Until::Unknown | Until::Missing => "until cleared".to_owned(),
             };
             (
-                Span::from(format!("exhausted ({key})")).red().bold(),
+                Span::styled(format!("exhausted ({key})"), theme::style(Tone::Exhausted)),
                 marked,
                 until,
                 mark.reason.clone().unwrap_or_default(),

@@ -1,0 +1,24 @@
+ toktop session: /work/solo                               5h  24h  7d  30d  all
+
+session   s-3
+start     2026-01-19 22:00
+harness   claude-code
+model     claude-sonnet-4
+tokens    50.0k  (in 5000, out 10.0k, rd 15.0k, wr 20.0k)
+est. cost $0.24
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Esc back  1-5 window  ? help  q quit

@@ -240,7 +240,7 @@ fn headroom_view_shows_bars_against_the_limit_and_no_limit_text() {
     let data = collected();
     let (screen, buf) = render(&h, Window::H5, Some(&data));
 
-    assert!(line(&screen, "window").contains(" 5h "));
+    assert!(line(&screen, "toktop").contains(" 5h "));
     assert!(line(&screen, "harness").contains("output 5h / limit"));
     let opus = line(&screen, "claude-opus-*");
     assert!(opus.contains("███████░░░  72% 180.0k/250.0k"), "{opus}");
@@ -293,7 +293,7 @@ fn uncalibrated_window_shows_usage_with_no_limit() {
     let h = Headroom::load(&paths, now());
     let data = collected();
     let (screen, _) = render(&h, Window::D7, Some(&data));
-    assert!(line(&screen, "window").contains(" 7d "));
+    assert!(line(&screen, "toktop").contains(" 7d "));
     assert!(line(&screen, "claude-opus-*").contains("680.0k no limit"));
     assert!(screen.iter().all(|l| !l.contains('█')));
 }
@@ -338,7 +338,7 @@ fn invalid_models_file_shows_path_and_parse_error_and_toktop_keeps_working() {
     let text: String = {
         let buf = terminal.backend().buffer();
         (0..buf.area.height)
-            .flat_map(|y| (1..buf.area.width - 1).map(move |x| (x, y)))
+            .flat_map(|y| (0..buf.area.width).map(move |x| (x, y)))
             .map(|(x, y)| buf[(x, y)].symbol().to_owned())
             .collect()
     };
@@ -440,7 +440,7 @@ fn long_path_parse_error_is_not_clipped_at_minimum_width() {
     let buf = terminal.backend().buffer();
     let rows: Vec<String> = (0..buf.area.height)
         .map(|y| {
-            (1..buf.area.width - 1)
+            (0..buf.area.width)
                 .map(|x| buf[(x, y)].symbol())
                 .collect::<String>()
         })

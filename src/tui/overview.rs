@@ -4,7 +4,10 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use ratatui::prelude::*;
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, Wrap};
+use ratatui::widgets::{Cell, Paragraph, Row, Table, Wrap};
+
+use super::chrome;
+use super::theme::{self, Tone};
 
 use crate::pricing::{config_path, Prices};
 use crate::sources::{CollectedSource, Harness, Roots, Status};
@@ -93,7 +96,7 @@ pub fn empty_state(collected: &[CollectedSource], roots: &Roots) -> Vec<String> 
     lines
 }
 
-/// `999` -> `999`, `12_345` -> `12.3k`, `4_200_000` -> `4.2M`: fits a 9-wide column.
+/// `999` -> `999`, `12_345` -> `12.3k`, `4_200_000` -> `4.2M`: fits an 8-wide column.
 pub fn format_tokens(n: u64) -> String {
     match n {
         0..=9_999 => n.to_string(),
@@ -160,16 +163,7 @@ fn render_inner(
     pricing_path: &Path,
     now_ms: i64,
 ) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(" toktop ")
-        .title_bottom(format!(" {} ", super::key_hint()));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    let [tabs_area, body_area] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(inner);
-    frame.render_widget(Paragraph::new(window_tabs(window)), tabs_area);
+    let body_area = chrome::frame(frame, area, "overview", window, &super::keymap_keys());
 
     // Re-read on every redraw, like the headroom view, so a fixed file shows up at once.
     let (_, notice) = Prices::load_or_builtin(pricing_path);
@@ -180,7 +174,8 @@ fn render_inner(
             let [body, notice_area] =
                 Layout::vertical([Constraint::Min(1), Constraint::Length(lines)]).areas(body_area);
             frame.render_widget(
-                Paragraph::new(Span::from(notice).yellow()).wrap(Wrap { trim: true }),
+                Paragraph::new(Span::styled(notice, theme::style(Tone::Warn)))
+                    .wrap(Wrap { trim: true }),
                 notice_area,
             );
             body
@@ -200,7 +195,7 @@ fn render_inner(
                     if is_stale_header {
                         Line::from(vec![
                             Span::from(line),
-                            Span::from(" [stale]").yellow().bold(),
+                            Span::styled(" [stale]", theme::style(Tone::Stale).bold()),
                         ])
                     } else {
                         Line::from(line)
@@ -213,19 +208,6 @@ fn render_inner(
             frame.render_widget(table(&rows(collected, window, now_ms), stale), body_area)
         }
     }
-}
-
-fn window_tabs(selected: Window) -> Line<'static> {
-    let mut spans = vec![Span::from("window ")];
-    for window in Window::ALL {
-        let label = format!(" {window} ");
-        spans.push(if window == selected {
-            Span::from(label).reversed().bold()
-        } else {
-            Span::from(label)
-        });
-    }
-    Line::from(spans)
 }
 
 fn table(rows: &[OverviewRow], stale: &HashSet<Harness>) -> Table<'static> {
@@ -250,10 +232,8 @@ fn table(rows: &[OverviewRow], stale: &HashSet<Harness>) -> Table<'static> {
             OverviewRow::Total { totals, .. } => {
                 if is_stale {
                     let mut cells = token_cells(label, String::new(), totals);
-                    cells[1] = Cell::from(Line::from(vec![
-                        Span::from("total "),
-                        Span::from("[stale]").yellow(),
-                    ]));
+                    // "total [stale]" does not fit the model column at 60 columns.
+                    cells[1] = Cell::from(Span::styled("[stale]", theme::style(Tone::Stale)));
                     Row::new(cells).bold()
                 } else {
                     Row::new(token_cells(label, "total".to_owned(), totals)).bold()
@@ -262,11 +242,11 @@ fn table(rows: &[OverviewRow], stale: &HashSet<Harness>) -> Table<'static> {
             OverviewRow::Status { note, .. } => {
                 let status_cell = if is_stale {
                     Cell::from(Line::from(vec![
-                        Span::from("[stale] ").yellow().bold(),
-                        Span::from(note.clone()).dark_gray(),
+                        Span::styled("[stale] ", theme::style(Tone::Stale).bold()),
+                        Span::styled(note.clone(), theme::style(Tone::Muted)),
                     ]))
                 } else {
-                    Cell::from(Span::from(note.clone()).dark_gray())
+                    Cell::from(Span::styled(note.clone(), theme::style(Tone::Muted)))
                 };
                 Row::new(vec![Cell::from(label), status_cell])
             }
@@ -277,11 +257,11 @@ fn table(rows: &[OverviewRow], stale: &HashSet<Harness>) -> Table<'static> {
         lines.collect::<Vec<_>>(),
         [
             Constraint::Length(11),
-            Constraint::Min(16),
-            Constraint::Length(9),
-            Constraint::Length(9),
-            Constraint::Length(9),
-            Constraint::Length(9),
+            Constraint::Min(12),
+            Constraint::Length(8),
+            Constraint::Length(8),
+            Constraint::Length(8),
+            Constraint::Length(8),
         ],
     )
     .header(

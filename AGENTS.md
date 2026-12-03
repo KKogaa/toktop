@@ -26,7 +26,7 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/lib.rs` — library root; shared by the binary and `tests/`.
 - `src/cli.rs` — clap commands and text/JSON report output.
 - `src/tui/` — ratatui dashboard, one file per view (`overview.rs`, `projects.rs`, `sessions.rs`, `headroom.rs`, `route.rs`)
-  plus `help.rs` (overlay built from `KEYMAP`) and `refresh.rs` (background per-harness refresh collector and stale-marker merge); `mod.rs`
+  plus `chrome.rs` (shared header with window tabs, footer key strip that drops low-rank keys first), `theme.rs` (semantic `Tone` styles, no colour literals in views, `NO_COLOR` aware), `widgets.rs` (pure `gauge_line`), `help.rs` (overlay built from `KEYMAP`) and `refresh.rs` (background per-harness refresh collector and stale-marker merge); `mod.rs`
   holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `j`/`k`/`Up`/`Down` select, `Enter` drill into sessions/details, `h` headroom, `r` route preview, `?` help overlay (Esc/`?` closes), `q`/Esc
   back or quit), the minimum-size check and the loop, which collects on a background thread (start, window
   key, every `--interval` seconds, default 2 s).
@@ -45,7 +45,7 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/pricing/` — built-in price table (`builtin.rs`, one source per entry), user overrides
   from `pricing.toml` (`overrides.rs`, `$XDG_CONFIG_HOME` aware), glob lookup (`Prices`) and cost estimate.
 - `src/cache.rs` — cache hit ratio, USD saved by cache reads, and which cache fields each harness reports.
-- `tests/` — integration tests; fixtures in `tests/fixtures/<harness>/`.
+- `tests/` — integration tests; fixtures in `tests/fixtures/<harness>/`. Golden TUI frames: `tests/tui_golden.rs`, files in `tests/golden/` (80x24, 60x24, minimum); regenerate with `UPDATE_GOLDEN=1 cargo test --test tui_golden` and review the diff.
 - `docs/adr/` — decisions; `docs/product/toktop/` — brief and backlog.
 
 ## Conventions

@@ -2,26 +2,34 @@
 //! chain behind it.
 
 use ratatui::prelude::*;
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table};
+use ratatui::widgets::{Cell, Paragraph, Row, Table};
+
+use super::chrome::{self, Key};
+use super::theme::{self, Tone};
+use crate::usage::Window;
 
 use super::headroom::wrap;
 use crate::fleet::{CandidateStatus, RoleRoute, RouteCandidate, RoutePreview};
 
 /// Draw the route preview view.
-pub fn render(frame: &mut Frame, area: Rect, preview: &RoutePreview) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(" toktop route ")
-        .title_bottom(format!(" {} ", super::key_hint()));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+const ROUTE_KEYS: &[Key] = &[
+    Key::new("1-5", "window", 3),
+    Key::new("r", "back", 2),
+    Key::new("h", "headroom", 3),
+    Key::new("p", "projects", 3),
+    Key::new("?", "help", 1),
+    Key::new("q", "quit", 0),
+];
+
+pub fn render(frame: &mut Frame, area: Rect, preview: &RoutePreview, window: Window) {
+    let inner = chrome::frame(frame, area, "route", window, ROUTE_KEYS);
 
     let width = usize::from(inner.width.max(1));
     let notices: Vec<Line> = preview
         .notices
         .iter()
         .flat_map(|n| wrap(n, width))
-        .map(|l| Line::from(l).yellow())
+        .map(|l| Line::from(l).style(theme::style(Tone::Warn)))
         .collect();
     let notice_height = notices.len();
     let notices = Paragraph::new(notices);
@@ -35,7 +43,8 @@ pub fn render(frame: &mut Frame, area: Rect, preview: &RoutePreview) {
 
     if preview.roles.is_empty() && preview.models_loaded {
         frame.render_widget(
-            Paragraph::new("no roles configured in fleet-models.json").dark_gray(),
+            Paragraph::new("no roles configured in fleet-models.json")
+                .style(theme::style(Tone::Muted)),
             body_area,
         );
     } else {
@@ -43,7 +52,8 @@ pub fn render(frame: &mut Frame, area: Rect, preview: &RoutePreview) {
     }
 
     frame.render_widget(
-        Paragraph::new("reloads fleet-route state on every refresh; press r to return").dark_gray(),
+        Paragraph::new("reloads fleet-route state on every refresh; press r to return")
+            .style(theme::style(Tone::Muted)),
         footer_area,
     );
     frame.render_widget(notices, notice_area);
@@ -65,19 +75,22 @@ fn table(preview: &RoutePreview) -> Table<'static> {
 
 fn role_row(route: &RoleRoute) -> Row<'static> {
     let picked_cell = match route.picked() {
-        Some(cand) => Cell::from(Span::from(cand.label()).green().bold()),
-        None => Cell::from(Span::from("no eligible model").red().bold()),
+        Some(cand) => Cell::from(Span::styled(cand.label(), theme::style(Tone::Ok).bold())),
+        None => Cell::from(Span::styled(
+            "no eligible model",
+            theme::style(Tone::Exhausted),
+        )),
     };
 
     let fallback_cell = match route.picked() {
         Some(_) => format_fallback_chain(route),
-        None => Cell::from(Span::from("none").yellow()),
+        None => Cell::from(Span::styled("none", theme::style(Tone::Warn))),
     };
 
     let skipped_cell = format_skipped(route);
 
     let role_cell = if route.has_no_eligible() {
-        Cell::from(Span::from(route.role.clone()).yellow().bold())
+        Cell::from(Span::styled(route.role.clone(), theme::style(Tone::Warn)))
     } else {
         Cell::from(route.role.clone())
     };
@@ -88,16 +101,19 @@ fn role_row(route: &RoleRoute) -> Row<'static> {
 fn format_fallback_chain(route: &RoleRoute) -> Cell<'static> {
     let fallbacks: Vec<&RouteCandidate> = route.fallback_chain().collect();
     if fallbacks.is_empty() {
-        return Cell::from(Span::from("none").dark_gray());
+        return Cell::from(Span::styled("none", theme::style(Tone::Muted)));
     }
     let mut spans = Vec::new();
     for (idx, cand) in fallbacks.iter().enumerate() {
         if idx > 0 {
-            spans.push(Span::from(" -> ").dark_gray());
+            spans.push(Span::styled(" -> ", theme::style(Tone::Muted)));
         }
         match &cand.status {
             CandidateStatus::Skipped { .. } => {
-                spans.push(Span::from(format!("{} [exhausted]", cand.label())).dark_gray());
+                spans.push(Span::styled(
+                    format!("{} [exhausted]", cand.label()),
+                    theme::style(Tone::Muted),
+                ));
             }
             CandidateStatus::Fallback | CandidateStatus::Picked => {
                 spans.push(Span::from(cand.label()));
@@ -123,13 +139,13 @@ fn format_skipped(route: &RoleRoute) -> Cell<'static> {
         })
         .collect();
     if skipped.is_empty() {
-        return Cell::from(Span::from("-").dark_gray());
+        return Cell::from(Span::styled("-", theme::style(Tone::Muted)));
     }
     let text = skipped.join(", ");
     if route.has_no_eligible() {
-        Cell::from(Span::from(text).yellow())
+        Cell::from(Span::styled(text, theme::style(Tone::Warn)))
     } else {
-        Cell::from(Span::from(text).dark_gray())
+        Cell::from(Span::styled(text, theme::style(Tone::Muted)))
     }
 }
 
