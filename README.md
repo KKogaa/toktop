@@ -26,6 +26,8 @@ cargo install --path . --locked # install the binary
 All commands are in the [AGENTS.md](AGENTS.md#commands) table.
 
 ### Dashboard keys
+The dashboard opens on the quota cockpit: one gauge per harness/group and quota window (% left, resets in, ok/warn/exhausted), a cost/cache strip for the selected window and the route pick per role. `--offline` shows cached quota only.
+
 Press `?` inside the dashboard to show the same list as an overlay (`Esc` or `?` closes it).
 
 | Key | Action |
@@ -35,6 +37,7 @@ Press `?` inside the dashboard to show the same list as an overlay (`Esc` or `?`
 | `p` | Toggle usage per project view |
 | `j`/`k` / `Up` `Down` | Move selection up / down in projects, sessions or headroom |
 | `Enter` | Open selected project's sessions or session details |
+| `t` | Toggle the per-model token table (until the models view lands) |
 | `h` | Toggle fleet-route headroom view |
 | `m` | Toggle selected model exhausted / ok in headroom (via `fleet-route mark`) |
 | `r` | Toggle fleet-route preview view |

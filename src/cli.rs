@@ -300,11 +300,16 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     };
     match cli.command {
         None => {
-            let _quota = Refresher::spawn(QuotaEngine::with_default_providers(
+            let quota = Refresher::spawn(QuotaEngine::with_default_providers(
                 roots.clone(),
                 quota_config,
             ));
-            crate::tui::run(&roots, Duration::from_secs(cli.interval))
+            crate::tui::run(
+                &roots,
+                Duration::from_secs(cli.interval),
+                Some(&quota),
+                cli.offline,
+            )
         }
         Some(Command::Quota { json }) => {
             let engine = QuotaEngine::with_default_providers(roots, quota_config);

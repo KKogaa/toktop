@@ -1,0 +1,24 @@
+ toktop home                                              5h  24h  7d  30d  all
+
+◌ claude 5h        ██████████████░░░░░░░░   62% left  resets 2h13m   as of 23:59
+◌ claude week      ████░░░░░░░░░░░░░░░░░░   18% left  resets 3d4h    as of 23:59
+  ◌ claude: as of 23:59, stale
+◌ agy gemini 5h    ░░░░░░░░░░░░░░░░░░░░░░    0% left  resets 41m     as of 23:59
+◌ agy gemini week  ███████████████████░░░   88% left  resets 4d4h    as of 23:59
+  ◌ agy gemini: as of 23:59, failed: agy timed out
+● agy claude 5h    █████████████████████░   95% left  resets 4h00m   as of 23:59
+● agy claude week  ██████████████████░░░░   80% left  resets 3d18h   as of 23:59
+
+24h   cost $3.32*  cache 75%  out 126.0k  in 63.0k  * excl. unpriced
+
+route plan gemini-4-neon-high  implement gemini-4-neon-medium
+      review gemini-4-neon-high  scout gemini-4-neon-low
+
+
+
+
+
+
+
+
+1-5 window  p projects  t tokens  h headroom  r route  ? help  q quit

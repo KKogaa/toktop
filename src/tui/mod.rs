@@ -10,12 +10,14 @@ use ratatui::prelude::*;
 use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::fleet::{FleetPaths, Headroom, MarkRunner, RoutePreview, SystemMarkRunner};
+use crate::quota::{QuotaSnapshot, Refresher};
 use crate::sources::{CollectedSource, Harness, Roots};
 use crate::usage::{now_ms, Window};
 
 pub mod chrome;
 pub mod headroom;
 pub mod help;
+pub mod home;
 pub mod overview;
 pub mod projects;
 pub mod refresh;
@@ -37,7 +39,10 @@ const POLL_EVERY: Duration = Duration::from_millis(200);
 /// Which view the dashboard shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum View {
+    /// The quota cockpit.
     #[default]
+    Home,
+    /// Per-model token table, kept until the models view lands.
     Overview,
     Headroom,
     Projects,
@@ -48,6 +53,7 @@ pub enum View {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Quit,
+    ToggleTokens,
     ToggleHeadroom,
     ToggleProjects,
     ToggleRoute,
@@ -124,6 +130,13 @@ pub const KEYMAP: &[KeyGroup] = &[
         help: "open selected project's sessions or session details",
         rank: 2,
         bindings: &[(KeyCode::Enter, Action::Select)],
+    },
+    KeyGroup {
+        label: "t",
+        short: "tokens",
+        help: "toggle the per-model token table",
+        rank: 3,
+        bindings: &[(KeyCode::Char('t'), Action::ToggleTokens)],
     },
     KeyGroup {
         label: "h",
@@ -204,6 +217,12 @@ pub struct App {
     pub stale: HashSet<Harness>,
     /// Help overlay shown on top of the view; the view's own state is untouched.
     pub help_open: bool,
+    /// Latest quota snapshots, from the background refresher.
+    pub quota: Vec<QuotaSnapshot>,
+    /// `--offline`: no quota fetches; shown in the home header.
+    pub offline: bool,
+    /// Local time zone offset from UTC in seconds, for `as of HH:MM`.
+    pub utc_offset_secs: i32,
     /// Selection and session drill-down state for the projects view.
     pub projects: projects::ProjectsState,
     /// Selection, confirmation prompt, and toggle feedback for the headroom view.
@@ -218,6 +237,9 @@ impl Default for App {
             collected: None,
             stale: HashSet::new(),
             help_open: false,
+            quota: Vec::new(),
+            offline: false,
+            utc_offset_secs: 0,
             projects: projects::ProjectsState::default(),
             headroom: headroom::HeadroomState::default(),
         }
@@ -313,24 +335,35 @@ impl App {
     pub fn apply_at(&mut self, action: Action, now: i64) -> Outcome {
         let window = match action {
             Action::Quit => return Outcome::Quit,
+            Action::ToggleTokens => {
+                self.view = if self.view == View::Overview {
+                    View::Home
+                } else {
+                    View::Overview
+                };
+                return Outcome::Continue;
+            }
             Action::ToggleHeadroom => {
-                self.view = match self.view {
-                    View::Headroom => View::Overview,
-                    View::Overview | View::Projects | View::Route => View::Headroom,
+                self.view = if self.view == View::Headroom {
+                    View::Home
+                } else {
+                    View::Headroom
                 };
                 return Outcome::Continue;
             }
             Action::ToggleProjects => {
-                self.view = match self.view {
-                    View::Projects => View::Overview,
-                    View::Overview | View::Headroom | View::Route => View::Projects,
+                self.view = if self.view == View::Projects {
+                    View::Home
+                } else {
+                    View::Projects
                 };
                 return Outcome::Continue;
             }
             Action::ToggleRoute => {
-                self.view = match self.view {
-                    View::Route => View::Overview,
-                    View::Overview | View::Headroom | View::Projects => View::Route,
+                self.view = if self.view == View::Route {
+                    View::Home
+                } else {
+                    View::Route
                 };
                 return Outcome::Continue;
             }
@@ -413,6 +446,23 @@ fn draw_view(
     now: i64,
 ) {
     match app.view {
+        View::Home => {
+            let preview = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
+            home::render(
+                frame,
+                area,
+                &home::HomeInput {
+                    window: app.window,
+                    quota: &app.quota,
+                    offline: app.offline,
+                    collected: app.collected.as_deref(),
+                    route: &preview,
+                    roots,
+                    now_ms: now,
+                    utc_offset_secs: app.utc_offset_secs,
+                },
+            );
+        }
         View::Overview => overview::render(
             frame,
             area,
@@ -469,9 +519,15 @@ fn render_resize_hint(frame: &mut Frame, area: Rect) {
     );
 }
 
-pub fn run(roots: &Roots, interval: Duration) -> anyhow::Result<()> {
+/// Run the dashboard. `quota` is the background refresher whose snapshots feed the home view.
+pub fn run(
+    roots: &Roots,
+    interval: Duration,
+    quota: Option<&Refresher>,
+    offline: bool,
+) -> anyhow::Result<()> {
     let mut terminal = ratatui::init();
-    let result = event_loop(&mut terminal, roots, interval);
+    let result = event_loop(&mut terminal, roots, interval, quota, offline);
     ratatui::restore();
     result
 }
@@ -480,9 +536,14 @@ fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
     roots: &Roots,
     interval: Duration,
+    quota: Option<&Refresher>,
+    offline: bool,
 ) -> anyhow::Result<()> {
     let fleet_paths = FleetPaths::from_env(roots);
-    let mut app = App::default();
+    let mut app = App {
+        offline,
+        ..App::default()
+    };
     let mut collector = refresh::Collector::new(roots.clone(), interval);
     let poll_every = POLL_EVERY.min(interval);
     let mut last_draw: Option<Instant> = None;
@@ -494,6 +555,14 @@ fn event_loop(
             app.apply_refresh(results);
             dirty = true;
         }
+        if let Some(refresher) = quota {
+            let latest = refresher.latest();
+            if latest != app.quota {
+                app.quota = latest;
+                dirty = true;
+            }
+        }
+        app.utc_offset_secs = chrono::Local::now().offset().local_minus_utc();
         if dirty || last_draw.map_or(true, |t| t.elapsed() >= REDRAW_EVERY) {
             let now = now_ms();
             terminal.draw(|frame| draw(frame, &app, roots, &fleet_paths, now))?;

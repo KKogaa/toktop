@@ -21,4 +21,4 @@ opencode    zai-coding-plan/glm-5.3              8000    16.0k    24.0k    32.0k
 
 
 
-1-5 window  [ ] cycle  p projects  h headroom  r route  ? help  q quit
+1-5 window  p projects  t tokens  h headroom  r route  ? help  q quit
