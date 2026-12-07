@@ -1,0 +1,51 @@
+{
+  "quota": {
+    "level": "lite",
+    "limits": [
+      {
+        "type": "TOKENS_LIMIT",
+        "unit": 3,
+        "number": 5,
+        "percentage": 12,
+        "nextResetTime": 1796621421972
+      },
+      {
+        "type": "TOKENS_LIMIT",
+        "unit": 6,
+        "number": 1,
+        "percentage": 34,
+        "nextResetTime": 1796858445983
+      },
+      {
+        "type": "TOKENS_LIMIT",
+        "unit": 99,
+        "number": 1,
+        "percentage": 88,
+        "nextResetTime": 1796900000000
+      },
+      {
+        "type": "TIME_LIMIT",
+        "unit": 5,
+        "number": 1,
+        "usage": 100,
+        "currentValue": 0,
+        "remaining": 100,
+        "percentage": 0,
+        "nextResetTime": 1796772045999,
+        "usageDetails": [
+          {
+            "modelCode": "search-prime",
+            "usage": 0
+          }
+        ]
+      }
+    ]
+  },
+  "model_usage": {
+    "totalUsage": {
+      "totalModelCallCount": 10,
+      "totalTokensUsage": 50000
+    }
+  },
+  "tool_usage": {}
+}

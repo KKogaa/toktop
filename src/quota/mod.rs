@@ -117,6 +117,16 @@ pub trait QuotaProvider: Send + Sync {
     fn fetch(&self, runner: &dyn CommandRunner) -> FetchOutcome;
     /// Placeholder shown when nothing is known yet.
     fn placeholder(&self) -> QuotaSnapshot;
+    /// Optional local fallback or fresher-signal override applied after reading cached/fetched
+    /// snapshots (e.g. OpenCode's offline 429 rows in `opencode.db`).
+    fn apply_local(
+        &self,
+        _roots: &Roots,
+        _snaps: &mut Vec<QuotaSnapshot>,
+        _now_ms: i64,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -165,7 +175,7 @@ impl QuotaEngine {
             vec![
                 Box::new(claude::ClaudeQuota::default()),
                 Box::new(agy::AgyQuota::default()),
-                Box::new(opencode::OpencodeQuota),
+                Box::new(opencode::OpencodeQuota::default()),
             ],
             Arc::new(SystemRunner),
         )
@@ -266,6 +276,17 @@ impl QuotaEngine {
         let entry = entry.unwrap_or(&default);
         let (mut snaps, read_err) = self.read_current(provider, entry);
         let mut error = entry.error.clone().or(read_err);
+        let newest = snaps.iter().filter_map(|s| s.fetched_at_ms).max();
+        if let (Some(attempt), Some(newest)) = (entry.last_attempt_ms, newest) {
+            if newest > attempt {
+                error = None;
+            }
+        }
+        if let Err(err) = provider.apply_local(&self.roots, &mut snaps, now_ms) {
+            if error.is_none() {
+                error = Some(err);
+            }
+        }
         if snaps.is_empty() {
             let mut placeholder = provider.placeholder();
             if error.is_none() && self.config.offline {
@@ -273,12 +294,6 @@ impl QuotaEngine {
             }
             placeholder.error = error;
             return vec![placeholder];
-        }
-        let newest = snaps.iter().filter_map(|s| s.fetched_at_ms).max();
-        if let (Some(attempt), Some(newest)) = (entry.last_attempt_ms, newest) {
-            if newest > attempt {
-                error = None;
-            }
         }
         let max_age = self.config.interval.as_millis() as i64 * i64::from(STALE_AFTER_INTERVALS);
         for snap in &mut snaps {
