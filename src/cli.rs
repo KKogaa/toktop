@@ -125,6 +125,21 @@ pub enum Command {
         #[arg(long)]
         window: Option<Window>,
     },
+    /// Print Agent Orchestrator (`ao`) sessions with agent, plan, model/effort, feature and cost.
+    Ao {
+        /// Filter to one ao project id.
+        #[arg(long)]
+        project: Option<String>,
+        /// Include terminated ao sessions.
+        #[arg(long)]
+        include_terminated: bool,
+        /// Print machine-readable JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+        /// Limit token/cost attribution to one time window (5h, 24h, 7d, 30d, all). Defaults to all.
+        #[arg(long)]
+        window: Option<Window>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -475,6 +490,41 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
                 writeln!(out)?;
             } else {
                 write_models_table(&mut out, &report)?;
+            }
+            Ok(())
+        }
+        Some(Command::Ao {
+            project,
+            include_terminated,
+            json,
+            window,
+        }) => {
+            let (prices, notice) = Prices::load_or_builtin(&config_path(&roots));
+            if let Some(notice) = notice {
+                eprintln!("warning: {notice}");
+            }
+            let now = now_ms();
+            let config = crate::ao::AoConfig::from_roots(&roots, cli.offline);
+            let opts = crate::ao::AoOptions {
+                project,
+                include_terminated,
+                window: window.unwrap_or(Window::All),
+            };
+            let report = crate::ao::collect_report(
+                &roots,
+                &FleetPaths::from_env(&roots),
+                &prices,
+                &config,
+                &crate::quota::runner::SystemRunner,
+                &opts,
+                now,
+            );
+            let mut out = std::io::stdout().lock();
+            if json {
+                serde_json::to_writer_pretty(&mut out, &report)?;
+                writeln!(out)?;
+            } else {
+                crate::ao::write_table(&mut out, &report, now)?;
             }
             Ok(())
         }
