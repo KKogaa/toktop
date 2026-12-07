@@ -1,0 +1,4 @@
+zai-coding-plan/glm-5.3
+zai-coding-plan/glm-5.3-flash
+openai/gemma-local
+opencode/mini-free

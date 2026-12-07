@@ -3,6 +3,7 @@
 pub mod cache;
 pub mod cli;
 pub mod fleet;
+pub mod models;
 pub mod pricing;
 pub mod quota;
 pub mod sources;
