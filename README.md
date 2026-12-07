@@ -5,8 +5,8 @@ Antigravity (agy) and OpenCode usage: tokens per model and time window, estimate
 efficiency, fleet-route headroom and routing.
 
 Personal tool, Linux only. toktop reads local data and makes no network calls itself. For
-quota % left (in progress), it runs the `claude` and `agy` CLIs in the background every 5
-minutes, which an `--offline` flag will turn off; see
+quota % left, it runs `claude`, `agy` and `zai-usage` in the background every 5
+minutes, which an `--offline` flag turns off; see
 [ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
 
 ## Run it
@@ -19,8 +19,8 @@ cargo run -- summary --json     # JSON for scripts
 cargo run -- projects --window 7d --json   # tokens and est. cost per project (window defaults to all)
 cargo run -- sessions --project <name> --json   # that project's sessions; unknown name: error, exit 1
 cargo run -- route --json       # chosen model and fallback chain per role as JSON
-cargo run -- quota              # Claude Code and agy (per model group) 5h and weekly quota left, reset times
-cargo run -- quota --json       # same as JSON; add --offline to never start `claude`
+cargo run -- quota              # Claude Code, agy (per model group) and OpenCode 5h and weekly quota left, reset times
+cargo run -- quota --json       # same as JSON; add --offline to never start quota CLIs
 cargo install --path . --locked # install the binary
 ```
 All commands are in the [AGENTS.md](AGENTS.md#commands) table.
@@ -91,6 +91,9 @@ agy has no local copy: `agy -p "/quota" --output-format json` is run the same wa
 group (Gemini, Claude and GPT) is listed with both windows; a disabled bucket reads `disabled`, one
 without a reset time reads `no reset time`, and with `--offline` agy shows as unknown until a
 fetch has been cached.
+OpenCode runs `zai-usage --json` the same way for z.ai's 5h and weekly % used and reset times,
+falling back to the offline z.ai 429 "exhausted until" rows in `opencode.db` when `zai-usage` is
+unavailable or fails (or when a fresher 429 beats an older snapshot).
 `--offline` never starts any process. See [ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
 
 ## tmux status line
@@ -99,7 +102,7 @@ fetch has been cached.
 window's % left per harness (per model group when a harness reports several, as `agy/Gemini 9%`),
 `!` from 80% used and `!!` when exhausted, `~` before a stale number, and the estimated cost of
 the last 24 h. Unknown quota is left out, or `quota: n/a` when none is known. It only reads
-the quota cache (and `~/.claude.json`) plus local logs, never starts `claude` or `agy`, never
+the quota cache (and `~/.claude.json`) plus local logs, never starts `claude`, `agy` or `zai-usage`, never
 prints escape codes and always exits 0, so run `toktop quota` (or keep the dashboard open) to keep
 the cache fresh. In `~/.tmux.conf`:
 

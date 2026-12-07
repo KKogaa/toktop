@@ -4,7 +4,7 @@
 - **Date:** 2026-12-02
 - **Deciders:** Kogaa
 - **Brief:** [docs/product/toktop/brief.md](../product/toktop/brief.md), section "Redesign (v2): quota cockpit"
-- **Stories:** #57 (epic), #60 Claude Code quota, #61 agy quota, #62 OpenCode "exhausted until"
+- **Stories:** #57 (epic), #60 Claude Code quota, #61 agy quota, #62 OpenCode "exhausted until", #86 OpenCode real quota via `zai-usage`
 
 ## Context
 The v2 redesign puts "% left and resets in" for every harness and window on the home screen.
@@ -17,7 +17,7 @@ were written before quota was in scope. Technical discovery on this machine (202
 |---|---|---|---|---|
 | Claude Code | `claude -p "/usage"` | 0 turns, $0 | ~2.3 s | Rewrites `~/.claude.json`; key `cachedUsageUtilization` holds the 5h and weekly percent and `resets_at`, plus `fetchedAtMs`. Undocumented format. |
 | Antigravity | `agy -p "/quota" --output-format json` | 0 turns | ~2.9 s | stdout: `command.data.groups[].buckets[]` with `window` (5h/weekly), `remaining_fraction`, `reset_time`, `disabled`. No local copy. |
-| OpenCode | none | | | No quota command. Its DB holds z.ai 429 errors whose body gives the reset time, read offline under ADR 0002. The reset text (`... will reset at 2026-12-01 15:00:39`) is z.ai local time, UTC+8: the same error's `x-log-id` header holds the local stamp while `date` is GMT. |
+| OpenCode | `zai-usage --json` | 0 turns | ~1 s | stdout: `quota.limits[]` (`TOKENS_LIMIT` with unit 3/number 5 for 5h, unit 6/number 1 for weekly; `percentage` used and `nextResetTime` in epoch ms). Reads `$ZAI_API_KEY` or OpenCode's `auth.json` itself; toktop never reads, logs or passes the key. Falls back to offline z.ai 429 rows in `opencode.db` (#62), whose reset text (`... will reset at 2026-12-01 15:00:39`) is UTC+8. |
 
 Both commands talk to the vendor with the user's own login. toktop would only start them.
 
@@ -37,10 +37,12 @@ Both commands talk to the vendor with the user's own login. toktop would only st
 
 ## Decision
 Option 1. toktop **makes no network calls itself**. For quota only, it may spawn exactly these
-two commands, which make their own calls:
+three commands, which make their own calls:
 
 - `claude -p "/usage"`, then re-read `cachedUsageUtilization` from `~/.claude.json`
 - `agy -p "/quota" --output-format json`, then parse its stdout
+- `zai-usage --json`, then parse its stdout (falling back to the offline 429 rows in `opencode.db`
+  when `zai-usage` is unavailable or fails, or when a fresher 429 beats an older snapshot)
 
 Rules every quota provider follows:
 
@@ -60,9 +62,10 @@ Rules every quota provider follows:
    stale and shows the error. A snapshot older than 3× the interval is stale even without an
    error. A quota % is never shown without its as-of time, and a failure is never shown as 0%
    or 100%: unknown stays unknown.
-6. **`--offline` disables quota spawning.** With it, toktop and every subcommand start neither
-   `claude` nor `agy`. Claude Code quota is read from `~/.claude.json` only, agy quota shows
-   as unknown (agy keeps no local copy), and OpenCode keeps its offline DB source (#62).
+6. **`--offline` disables quota spawning.** With it, toktop and every subcommand start none of
+   `claude`, `agy` or `zai-usage`. Claude Code quota is read from `~/.claude.json` only, agy
+   quota shows as unknown unless cached (agy keeps no local copy), and OpenCode uses its cached
+   `zai-usage` snapshot or falls back to its offline DB source (#62).
    Everything else is unaffected: local logs are still read, and `fleet-route mark`
    (ADR 0003, #64) still runs, because it is not a quota fetch.
 7. **One fetch attempt per interval across instances.** The snapshot lives in toktop's own
@@ -72,7 +75,8 @@ Rules every quota provider follows:
    or not, is younger than the interval. So several toktop windows don't multiply calls, and a
    missing binary or an expired login isn't retried, with a 10 s wait, on every start.
 8. **Read only what's needed.** Parse only the quota keys; never read, store or print account,
-   OAuth or token fields from `~/.claude.json` or the agy output.
+   OAuth, API key or token fields from `~/.claude.json`, the agy output, `zai-usage` or OpenCode's
+   `auth.json`.
 
 ## Consequences
 - **Harness-side write.** Running `claude` rewrites `~/.claude.json` (it updates
@@ -81,8 +85,8 @@ Rules every quota provider follows:
   (ADR 0002, ADR 0003); it writes only under its own cache directory. If a vendor CLI records
   the quota call as a session, that session has no token usage, so totals don't change.
 - **ADR 0002 is partly superseded**: its "no network calls" line now reads "toktop makes no
-  network calls itself; ADR 0004 lets it spawn `claude` and `agy` for quota". Its read-only
-  rules stand. ADR 0003 is unchanged: prices are never fetched.
+  network calls itself; ADR 0004 lets it spawn `claude`, `agy` and `zai-usage` for quota". Its
+  read-only rules stand. ADR 0003 is unchanged: prices are never fetched.
 - **Fragile formats.** Both outputs are undocumented. Parsers are tolerant (unknown keys
   ignored, missing fields shown as unknown) and covered by synthetic fixture tests, including
   a malformed one.
@@ -91,5 +95,6 @@ Rules every quota provider follows:
 - **Vendor rate limits.** At most one fetch per harness per interval. Watch for errors in the
   first week. If the vendors object, raise the interval or switch to option 2 without changing
   the snapshot format.
-- **OpenCode** stays fully offline: "exhausted until" comes from its DB (#62).
+- **OpenCode** uses `zai-usage --json` for real percentages and reset times (#86) and keeps the
+  offline 429 DB source (#62) as its fallback and fresher-429 override.
 - Revisit if a vendor ships a documented quota API or a local file that agy keeps up to date.
