@@ -2,7 +2,8 @@
 
 - Status: accepted. Partly superseded by [ADR 0004](0004-quota-through-vendor-clis.md): the
   "no network calls" line below now means toktop makes none itself, but it may spawn `claude`,
-  `agy`, `zai-usage`, and `opencode` for quota and model-list discovery. The read-only rules stand.
+  `agy`, `zai-usage`, `opencode`, and `ao` (`session ls/get/history`, `project get`) for quota,
+  model-list discovery, and `toktop ao`. The read-only rules stand.
 - Date: 2026-11-30
 - Brief: [docs/product/toktop/brief.md](../product/toktop/brief.md)
 
