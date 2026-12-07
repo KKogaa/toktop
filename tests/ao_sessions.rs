@@ -331,6 +331,15 @@ I1207 05:20:00.002 11 config_options.go:217] Setting default model override: Gem
     assert_eq!(s76.plan.as_deref(), Some("agy"));
     assert_eq!(s76.feature.issue, None);
 
+    // Unknown fields must serialize as explicit JSON null rather than being omitted.
+    let s76_json = serde_json::to_value(s76).unwrap();
+    assert_eq!(s76_json.get("agent"), Some(&serde_json::Value::Null));
+    assert_eq!(
+        s76_json.get("feature").and_then(|f| f.get("issue")),
+        Some(&serde_json::Value::Null)
+    );
+    assert_eq!(s76_json.get("cost_usd"), Some(&serde_json::Value::Null));
+
     // comecuenta-3: Claude transcript model + project config effort + tokens/cost.
     let s3 = report
         .sessions
@@ -504,8 +513,23 @@ fn offline_never_spawns_and_errors_preserve_cached_sessions_as_stale() {
     assert_eq!(offline_report.sessions.len(), 1);
     assert!(!offline_report.stale);
 
-    // Timeout / NotFound / non-zero exit preserve cached sessions and mark stale with error.
-    for runner_fail in [
+    // Repeat online call within interval must skip spawning and reuse cache (ADR 0004 rule 7).
+    let runner_within_interval = FakeRunner::new();
+    let cached_again = collect_report(
+        &roots,
+        &fleet_paths,
+        &Prices::builtin(),
+        &config,
+        &runner_within_interval,
+        &AoOptions::default(),
+        now() + 60_000,
+    );
+    assert_eq!(runner_within_interval.call_count(), 0);
+    assert_eq!(cached_again.sessions.len(), 1);
+    assert!(!cached_again.stale);
+
+    // Timeout / NotFound / non-zero exit (past interval) preserve cached sessions and mark stale.
+    for (idx, runner_fail) in [
         FakeRunner::new().err(&["session", "ls", "--json"], RunError::NotFound),
         FakeRunner::new().err(
             &["session", "ls", "--json"],
@@ -513,7 +537,11 @@ fn offline_never_spawns_and_errors_preserve_cached_sessions_as_stale() {
         ),
         FakeRunner::new().exit(&["session", "ls", "--json"], 2, "daemon unavailable"),
         FakeRunner::new().ok(&["session", "ls", "--json"], "{not json"),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let attempt_time = now() + (idx as i64 + 1) * 301_000;
         let failed = collect_report(
             &roots,
             &fleet_paths,
@@ -521,8 +549,9 @@ fn offline_never_spawns_and_errors_preserve_cached_sessions_as_stale() {
             &config,
             &runner_fail,
             &AoOptions::default(),
-            now() + 120_000,
+            attempt_time,
         );
+        assert_eq!(runner_fail.call_count(), 1);
         assert_eq!(failed.sessions.len(), 1);
         assert!(failed.stale);
         assert!(failed.error.is_some());

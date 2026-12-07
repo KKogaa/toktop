@@ -662,10 +662,9 @@ fn event_loop(
     offline: bool,
 ) -> anyhow::Result<()> {
     let fleet_paths = FleetPaths::from_env(roots);
-    let mut ao_refresher = crate::ao::AoRefresher::new(
-        crate::ao::AoConfig::from_roots(roots, offline),
-        Duration::from_secs(60),
-    );
+    let ao_config = crate::ao::AoConfig::from_roots(roots, offline);
+    let ao_interval = ao_config.interval;
+    let mut ao_refresher = crate::ao::AoRefresher::new(ao_config, ao_interval);
     let mut app = App {
         offline,
         ao_store: ao_refresher.latest(),

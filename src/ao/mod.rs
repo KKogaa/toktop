@@ -50,9 +50,9 @@ impl ValueSource {
 pub struct ModelObservation {
     pub model: String,
     pub model_source: ValueSource,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub effort_source: Option<ValueSource>,
 }
 
@@ -86,11 +86,11 @@ impl ModelObservation {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AoFeature {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub branch: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub issue: Option<u64>,
     #[serde(default)]
     pub prs: Vec<AoPr>,
@@ -99,16 +99,11 @@ pub struct AoFeature {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AoSession {
     pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     pub status: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_activity: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
     pub models: Vec<ModelObservation>,
     pub feature: AoFeature,
@@ -220,6 +215,15 @@ pub fn refresh_store(
 ) -> AoStore {
     let mut cached = AoStore::load(&config.cache_path);
     if config.offline {
+        return cached;
+    }
+
+    let needs_terminated_upgrade = include_terminated && !cached.include_terminated;
+    let interval_ms = config.interval.as_millis() as i64;
+    let fresh_attempt = cached
+        .last_attempt_ms
+        .is_some_and(|t| now_ms.saturating_sub(t) < interval_ms);
+    if fresh_attempt && !needs_terminated_upgrade {
         return cached;
     }
 
@@ -602,14 +606,22 @@ pub fn worktree_session_id(project_path: &str) -> Option<&str> {
     // Claude slug fallback: `-home-user--ao-data-worktrees-<project>-<session_id>`
     if let Some(pos) = project_path.find("--ao-data-worktrees-") {
         let rest = &project_path[pos + "--ao-data-worktrees-".len()..];
-        // Project name is typically a prefix of `<project>-<num>`, e.g. `toktop-toktop-75`.
-        // Look for `<prefix>-<prefix>-<digits>` or fall back to after the first `-`.
-        if let Some(dash) = rest.find('-') {
-            let prefix = &rest[..dash];
-            let after = &rest[dash + 1..];
-            if after.starts_with(prefix) {
-                return Some(after);
+        // Session ids typically start with `<project>-`, even for hyphenated project names
+        // (e.g. `my-app-my-app-12` -> `my-app-12`).
+        for (idx, ch) in rest.char_indices() {
+            if ch == '-' {
+                let prefix = &rest[..idx];
+                let after = &rest[idx + 1..];
+                if !prefix.is_empty()
+                    && after
+                        .strip_prefix(prefix)
+                        .is_some_and(|tail| tail.starts_with('-'))
+                {
+                    return Some(after);
+                }
             }
+        }
+        if let Some((_, after)) = rest.split_once('-') {
             if !after.is_empty() {
                 return Some(after);
             }
@@ -638,8 +650,19 @@ pub fn parse_issue_from_branch(branch: &str) -> Option<u64> {
 }
 
 /// Render `toktop ao` as a human-readable table.
-pub fn write_table<W: Write>(w: &mut W, report: &AoReport, _now_ms: i64) -> io::Result<()> {
+pub fn write_table<W: Write>(w: &mut W, report: &AoReport, now_ms: i64) -> io::Result<()> {
     let mut header = format!("ao sessions (window: {})", report.window);
+    if let Some(fetched) = report.fetched_at_ms {
+        let age_secs = now_ms.saturating_sub(fetched).max(0) / 1000;
+        let age = if age_secs < 60 {
+            format!("{age_secs}s ago")
+        } else if age_secs < 3600 {
+            format!("{}m ago", age_secs / 60)
+        } else {
+            format!("{}h ago", age_secs / 3600)
+        };
+        header.push_str(&format!(" · as of {age}"));
+    }
     if report.stale {
         header.push_str(" [stale]");
     }
@@ -813,6 +836,10 @@ mod tests {
         assert_eq!(
             worktree_session_id("-home-user--ao-data-worktrees-toktop-toktop-75"),
             Some("toktop-75")
+        );
+        assert_eq!(
+            worktree_session_id("-home-user--ao-data-worktrees-my-app-my-app-12"),
+            Some("my-app-12")
         );
         assert_eq!(worktree_session_id("/home/user/projects/toktop"), None);
     }

@@ -98,7 +98,7 @@ pub fn contains_token(haystack: &str, token: &str) -> bool {
         if left_ok && right_ok {
             return true;
         }
-        start = idx + 1;
+        start = idx + haystack[idx..].chars().next().map_or(1, char::len_utf8);
     }
     false
 }
