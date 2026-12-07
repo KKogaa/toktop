@@ -11,6 +11,7 @@ use common::{assert_golden, render, SIZES};
 use crossterm::event::KeyCode;
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
+use toktop::ao::{AgentConfig, AoPr, AoStore, CachedAoSession, ProjectAgentConfigs};
 use toktop::fleet::FleetPaths;
 use toktop::quota::{QuotaSnapshot, QuotaWindow, WindowQuota};
 use toktop::sources::{CollectedSource, Harness, Roots, Status};
@@ -866,4 +867,134 @@ fn gauge_row_golden_frames() {
     for width in [60, 80] {
         assert_golden(&format!("gauge_{width}"), &gauge_frame(width));
     }
+}
+
+fn ao_app() -> App {
+    let mut project_configs = std::collections::BTreeMap::new();
+    project_configs.insert(
+        "comecuenta".to_owned(),
+        ProjectAgentConfigs {
+            default_config: None,
+            worker_agent: Some("claude-code".to_owned()),
+            worker_config: Some(AgentConfig {
+                model: Some("claude-opus-5-5".to_owned()),
+                effort: Some("high".to_owned()),
+            }),
+            orchestrator_agent: None,
+            orchestrator_config: None,
+        },
+    );
+    let store = AoStore::new_snapshot(
+        now() - 60_000,
+        false,
+        vec![
+            CachedAoSession {
+                id: "comecuenta-3".to_owned(),
+                project: Some("comecuenta".to_owned()),
+                role: Some("worker".to_owned()),
+                kind: None,
+                harness: Some("claude-code".to_owned()),
+                display_name: Some("comecuenta: receipts".to_owned()),
+                status: Some("working".to_owned()),
+                branch: Some("feat/14-receipts".to_owned()),
+                prs: vec![AoPr {
+                    number: 22,
+                    ci: Some("passing".to_owned()),
+                    review: Some("approved".to_owned()),
+                }],
+                is_terminated: false,
+                last_activity_at: Some("2026-01-19T23:55:00Z".to_owned()),
+                created_at: None,
+                mode: Some("chat".to_owned()),
+                agent: Some("developer".to_owned()),
+            },
+            CachedAoSession {
+                id: "toktop-10".to_owned(),
+                project: Some("toktop".to_owned()),
+                role: Some("orchestrator".to_owned()),
+                kind: None,
+                harness: Some("claude-code".to_owned()),
+                display_name: Some("toktop orchestrator".to_owned()),
+                status: Some("idle".to_owned()),
+                branch: Some("main".to_owned()),
+                prs: vec![],
+                is_terminated: false,
+                last_activity_at: Some("2026-01-19T23:50:00Z".to_owned()),
+                created_at: None,
+                mode: None,
+                agent: Some("orchestrator".to_owned()),
+            },
+        ],
+        project_configs,
+    );
+    let mut a = App {
+        view: View::Ao,
+        window: Window::H24,
+        collected: Some(vec![source(
+            Harness::ClaudeCode,
+            Status::Found,
+            vec![event(
+                Harness::ClaudeCode,
+                "claude-opus-5-5",
+                "/synthetic-home/.ao/data/worktrees/comecuenta/comecuenta-3",
+                "s-ao-1",
+                21,
+                25_000,
+            )],
+        )]),
+        ao_store: store,
+        ..App::default()
+    };
+    a.ao.selected = 0;
+    a
+}
+
+#[test]
+fn ao_list_golden_frames() {
+    let a = ao_app();
+    for (w, h) in SIZES {
+        assert_golden(&format!("ao_{w}x{h}"), &frame(&a, w, h));
+    }
+}
+
+#[test]
+fn ao_detail_golden_frames() {
+    let mut a = ao_app();
+    a.ao.open = true;
+    for (w, h) in SIZES {
+        assert_golden(&format!("ao_detail_{w}x{h}"), &frame(&a, w, h));
+    }
+}
+
+#[test]
+fn ao_view_navigation_and_drilldown() {
+    let mut a = ao_app();
+    a.view = View::Home;
+    assert_eq!(
+        a.handle_key_at(KeyCode::Char('a'), now()),
+        Outcome::Continue
+    );
+    assert_eq!(a.view, View::Ao);
+    // Draw once so AoState records the session count.
+    let _ = frame(&a, 80, 24);
+    assert_eq!(
+        a.handle_key_at(KeyCode::Char('j'), now()),
+        Outcome::Continue
+    );
+    assert_eq!(a.ao.selected, 1);
+    assert_eq!(
+        a.handle_key_at(KeyCode::Char('k'), now()),
+        Outcome::Continue
+    );
+    assert_eq!(a.ao.selected, 0);
+    assert_eq!(a.handle_key_at(KeyCode::Enter, now()), Outcome::Continue);
+    assert!(a.ao.open);
+    assert_eq!(a.handle_key_at(KeyCode::Esc, now()), Outcome::Continue);
+    assert!(!a.ao.open);
+    assert_eq!(a.view, View::Ao);
+    assert_eq!(
+        a.handle_key_at(KeyCode::Char('a'), now()),
+        Outcome::Continue
+    );
+    assert_eq!(a.view, View::Home);
 }

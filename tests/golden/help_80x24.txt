@@ -2,7 +2,6 @@
 
 no quota yet; run without --offline and log in to claude / agy
 
-24h   cost $3.32*  cache 75%  out 126.0k  in 63.0k  * excl. unpriced
 ┌ keys ────────────────────────────────────────────────────────────────────────┐
 │1-5    show 5h, 24h, 7d, 30d or all-time usage                                │
 │[ ]    previous / next window (also Left / Right)                             │
@@ -13,6 +12,7 @@ no quota yet; run without --offline and log in to claude / agy
 │h      toggle the fleet-route headroom view                                   │
 │m      mark exhausted: home suggestion or headroom row                        │
 │r      toggle the fleet-route preview view                                    │
+│a      toggle the Agent Orchestrator (ao) sessions view                       │
 │?      show or hide this key list (Esc closes it too)                         │
 │q      quit (Esc backs out of models, sessions or help first, then quits)     │
 │                                                                              │

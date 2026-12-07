@@ -1,0 +1,24 @@
+ toktop ao                            5h  24h  7d  30d  all
+
+session       agent      model                          cost
+comecuenta-3  developer  claude-opus-5-5 (high)        $1.61
+toktop-10     orchestra… -                                 -
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+j/k select  Enter details  a back  ? help  q quit
