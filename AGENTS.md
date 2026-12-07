@@ -11,7 +11,7 @@ Backlog: GitHub Project **toktop** (owner `KKogaa`), issues in `KKogaa/toktop`.
 |---|---|
 | Install toolchain | `rustup show` (reads `rust-toolchain.toml`, 1.81.0) |
 | Dev (dashboard) | `cargo run` / `cargo run -- --interval 5` |
-| Dev (report) | `cargo run -- quota [--json] [--offline]` / `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` / `cargo run -- projects --json` / `cargo run -- sessions --project <name> --json` / `cargo run -- route --json` / `cargo run -- status` |
+| Dev (report) | `cargo run -- quota [--json] [--offline]` / `cargo run -- models [--json] [--all] [--refresh] [--window 7d] [--offline]` / `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` / `cargo run -- projects --json` / `cargo run -- sessions --project <name> --json` / `cargo run -- route --json` / `cargo run -- status` |
 | Format | `cargo fmt --all` (CI: `cargo fmt --all --check`) |
 | Lint | `cargo clippy --all-targets --locked -- -D warnings` |
 | Test | `cargo test --locked` |
@@ -51,6 +51,12 @@ clippy, test and release build on every PR and on pushes to `main`.
   keeps the last good snapshot and last attempt in `quota.json` (`store.rs`) and marks stale;
   `Refresher` runs it on a background thread; `runner.rs` is the injectable `CommandRunner`
   (null stdin, timeout then kill). Tests use a fake runner or a fake `claude` on PATH, never the real one.
+- `src/models/` — available models per coding subscription (`toktop models`, ADR 0004). `parse.rs`
+  parses `agy models` (`<id>\t<display name>`) and `opencode models [provider]` (`provider/model`),
+  `store.rs` caches lists under `$XDG_CACHE_HOME/toktop/models.json` (24h TTL, `--refresh`,
+  `--offline` fallback), `report.rs` renders the text table, and `mod.rs` merges CLI lists with
+  `fleet-models.json` (roles, allowed, pools) and recent local usage (`claude-code` and `copilot`
+  use only fleet config + local usage; no invented catalogue).
 - `src/pricing/` — built-in price table (`builtin.rs`, one source per entry), user overrides
   from `pricing.toml` (`overrides.rs`, `$XDG_CONFIG_HOME` aware), glob lookup (`Prices`) and cost estimate.
 - `src/cache.rs` — cache hit ratio, USD saved by cache reads, and which cache fields each harness reports.
@@ -68,9 +74,9 @@ clippy, test and release build on every PR and on pushes to `main`.
   synthetic fixtures shaped like the samples in ADR 0002.
 - Read-only toward harness data. Never write `fleet-route.json`; shell out to
   `fleet-route mark` (ADR 0003). toktop makes no network calls itself; the only exception is
-  spawning `claude -p "/usage"`, `agy -p "/quota" --output-format json` and `zai-usage --json` for
-  quota, under the rules in ADR 0004 (background, 5 min, 10 s timeout, stdin closed, `--offline`
-  turns it off). Tests never spawn the real CLIs.
+  spawning `claude -p "/usage"`, `agy -p "/quota" --output-format json`, `zai-usage --json` for
+  quota and `agy models` / `opencode models` for model lists, under the rules in ADR 0004 (10 s
+  timeout, stdin closed, `--offline` turns it off). Tests never spawn the real CLIs.
 - Keep MSRV 1.81: if `cargo build` reports a crate needs a newer rustc, pin an older version
   (`cargo update <crate> --precise <ver>`) rather than bumping the toolchain.
 

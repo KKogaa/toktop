@@ -11,9 +11,14 @@ use crate::cache::{hit_ratio, model_saved_usd, saved_usd, CacheFields};
 use crate::fleet::{
     FleetPaths, Headroom, ModelHeadroomReport, RoleRouteReport, RouteCandidateReport, RoutePreview,
 };
+use crate::models::{
+    build_report as build_models_report, report::write_table as write_models_table, ModelsConfig,
+    DEFAULT_USAGE_WINDOW,
+};
 use crate::pricing::{config_path, CostEstimate, Prices};
 use crate::quota::{
     write_table as write_quota_table, QuotaConfig, QuotaEngine, QuotaReport, Refresher,
+    SystemRunner,
 };
 use crate::sources::{self, Harness, ModelUsage, Roots, SourceStatus, Status};
 use crate::usage::{
@@ -33,7 +38,7 @@ pub struct Cli {
         value_parser = parse_interval_secs
     )]
     pub interval: u64,
-    /// Never start `claude` or `agy` for quota; read local files only.
+    /// Never start vendor CLIs (`claude`, `agy`, `zai-usage`, `opencode`); read local files and cache only.
     #[arg(long, global = true)]
     pub offline: bool,
     /// Seconds between quota fetches (also how long a fetched quota counts as fresh).
@@ -104,6 +109,21 @@ pub enum Command {
         /// Print machine-readable JSON instead of a table.
         #[arg(long)]
         json: bool,
+    },
+    /// List available models per coding subscription with fleet roles, pools and recent usage.
+    Models {
+        /// Print machine-readable JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+        /// Include all configured OpenCode providers instead of only zai-coding-plan.
+        #[arg(long)]
+        all: bool,
+        /// Force a fresh CLI query even if the 24h cache is still fresh (ignored with --offline).
+        #[arg(long)]
+        refresh: bool,
+        /// Window for recent local usage shown beside each model (5h, 24h, 7d, 30d, all). Defaults to 7d.
+        #[arg(long)]
+        window: Option<Window>,
     },
 }
 
@@ -420,6 +440,41 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
                 writeln!(out)?;
             } else {
                 write_route_table(&mut out, &report)?;
+            }
+            Ok(())
+        }
+        Some(Command::Models {
+            json,
+            all,
+            refresh,
+            window,
+        }) => {
+            let (prices, notice) = Prices::load_or_builtin(&config_path(&roots));
+            if let Some(notice) = notice {
+                eprintln!("warning: {notice}");
+            }
+            let config = ModelsConfig {
+                offline: cli.offline,
+                refresh,
+                all_providers: all,
+                window: window.unwrap_or(DEFAULT_USAGE_WINDOW),
+                ..ModelsConfig::default()
+            };
+            let runner = SystemRunner;
+            let report = build_models_report(
+                &roots,
+                &FleetPaths::from_env(&roots),
+                &prices,
+                config,
+                &runner,
+                now_ms(),
+            );
+            let mut out = std::io::stdout().lock();
+            if json {
+                serde_json::to_writer_pretty(&mut out, &report)?;
+                writeln!(out)?;
+            } else {
+                write_models_table(&mut out, &report)?;
             }
             Ok(())
         }

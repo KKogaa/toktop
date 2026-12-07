@@ -146,6 +146,11 @@ impl Roots {
         cache::cache_path(self).with_file_name("quota.json")
     }
 
+    /// toktop's own available-models cache, next to the usage cache.
+    pub fn models_cache_path(&self) -> PathBuf {
+        cache::cache_path(self).with_file_name("models.json")
+    }
+
     pub fn candidates(&self, harness: Harness) -> Vec<PathBuf> {
         match harness {
             Harness::ClaudeCode => claude::roots(&self.home),

@@ -5,8 +5,8 @@ Antigravity (agy) and OpenCode usage: tokens per model and time window, estimate
 efficiency, fleet-route headroom and routing.
 
 Personal tool, Linux only. toktop reads local data and makes no network calls itself. For
-quota % left, it runs `claude`, `agy` and `zai-usage` in the background every 5
-minutes, which an `--offline` flag turns off; see
+quota % left and available model lists, it runs vendor CLIs (`claude`, `agy`, `zai-usage`,
+`opencode`) under bounded timeouts and caching, which an `--offline` flag turns off; see
 [ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
 
 ## Run it
@@ -21,6 +21,8 @@ cargo run -- sessions --project <name> --json   # that project's sessions; unkno
 cargo run -- route --json       # chosen model and fallback chain per role as JSON
 cargo run -- quota              # Claude Code, agy (per model group) and OpenCode 5h and weekly quota left, reset times
 cargo run -- quota --json       # same as JSON; add --offline to never start quota CLIs
+cargo run -- models             # available models per subscription with fleet roles, pools and 7d usage
+cargo run -- models --json      # same as JSON (--all for all OpenCode providers, --refresh, --window, --offline)
 cargo install --path . --locked # install the binary
 ```
 All commands are in the [AGENTS.md](AGENTS.md#commands) table.
