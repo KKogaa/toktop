@@ -19,6 +19,7 @@ cargo run -- summary --json     # JSON for scripts
 cargo run -- projects --window 7d --json   # tokens and est. cost per project (window defaults to all)
 cargo run -- sessions --project <name> --json   # that project's sessions; unknown name: error, exit 1
 cargo run -- route --json       # chosen model and fallback chain per role as JSON
+cargo run -- ao [--json] [--project <id>] [--include-terminated] [--window 7d]  # Agent Orchestrator sessions (agent, plan, model/effort, feature, tokens, cost)
 cargo run -- quota              # Claude Code, agy (per model group) and OpenCode 5h and weekly quota left, reset times
 cargo run -- quota --json       # same as JSON; add --offline to never start quota CLIs
 cargo run -- models             # available models per subscription with fleet roles, pools and 7d usage
@@ -43,6 +44,7 @@ Press `?` inside the dashboard to show the same list as an overlay (`Esc` or `?`
 | `h` | Toggle fleet-route headroom view: real quota left (5h and weekly gauges) next to each model's ok/exhausted state, `≠ mismatch` where they disagree |
 | `m` | Toggle selected model exhausted / ok in headroom (via `fleet-route mark`) |
 | `r` | Toggle fleet-route preview view |
+| `a` | Toggle Agent Orchestrator (`ao`) sessions view (`Enter` opens full session details) |
 | `?` | Show or hide the in-app key list |
 | `q` / `Esc` | Quit (`Esc` backs out of models, sessions or help first, then quits) |
 

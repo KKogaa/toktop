@@ -1,0 +1,10 @@
+ toktop ao: comecuenta-3              5h  24h  7d  30d  all
+
+session   comecuenta-3 (working)
+project   comecuenta
+agent     developer
+harness   claude-code
+plan      claude-code
+models    claude-opus-5-5 [transcript] (effort: high
+          [config])
+Esc list  j/k scroll  1-5 window  ? help  q quit

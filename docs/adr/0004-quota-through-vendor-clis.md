@@ -4,7 +4,7 @@
 - **Date:** 2026-12-02 (amended 2026-12-07 for `zai-usage`, `agy models`, and `opencode models`)
 - **Deciders:** Kogaa
 - **Brief:** [docs/product/toktop/brief.md](../product/toktop/brief.md), section "Redesign (v2): quota cockpit"
-- **Stories:** #57 (epic), #60 Claude Code quota, #61 agy quota, #62 OpenCode "exhausted until", #86 OpenCode real quota via `zai-usage`, #88 available models per subscription (`toktop models`)
+- **Stories:** #57 (epic), #60 Claude Code quota, #61 agy quota, #62 OpenCode "exhausted until", #86 OpenCode real quota via `zai-usage`, #88 available models per subscription (`toktop models`), #89 Agent Orchestrator (`ao`) sessions
 
 ## Context
 The v2 redesign puts "% left and resets in" for every harness and window on the home screen.
@@ -44,6 +44,12 @@ Quota:
 - `agy -p "/quota" --output-format json`, then parse its stdout
 - `zai-usage --json`, then parse its stdout (falling back to the offline 429 rows in `opencode.db`
   when `zai-usage` is unavailable or fails, or when a fresher 429 beats an older snapshot)
+- `ao session ls --json [--include-terminated]`, `ao session get <id> --json`,
+  `ao session history <id>`, and `ao project get <id> --json` for `toktop ao` and the TUI `ao`
+  sessions view (#89), cached under `$XDG_CACHE_HOME/toktop/ao.json` and disabled by `--offline`.
+  `ao project get --json` includes `.config.env` with plaintext secrets (such as `GH_TOKEN`);
+  toktop deserializes only non-secret `agentConfig` fields into a strict struct and never reads,
+  stores, caches, logs, or prints `.config.env` or raw stdout on error.
 
 Available models (`toktop models`, #88):
 - `agy models`, then parse `<id>\t<display name>` lines from stdout
@@ -77,18 +83,19 @@ Rules every quota and model-list provider follows:
    cached `zai-usage` snapshot or falls back to its offline DB source (#62), and `toktop models`
    uses its last cached model lists plus `fleet-models.json` and local usage.
    Everything else is unaffected: local logs are still read, and `fleet-route mark`
-   (ADR 0003, #64) still runs, because it is not a quota or model-list fetch.
+   (ADR 0003, #64) still runs, because it is not a quota, model-list, or `ao` session fetch.
 7. **One fetch attempt per interval across instances.** Quota snapshots live in
-   `$XDG_CACHE_HOME/toktop/quota.json` (fallback `~/.cache/toktop/quota.json`), and model lists live
-   in `$XDG_CACHE_HOME/toktop/models.json` (fallback `~/.cache/toktop/models.json`); both record the
-   last good result and the time of the last attempt per harness. Before spawning, toktop re-reads
+   `$XDG_CACHE_HOME/toktop/quota.json` (fallback `~/.cache/toktop/quota.json`), model lists live
+   in `$XDG_CACHE_HOME/toktop/models.json` (fallback `~/.cache/toktop/models.json`), and `ao`
+   session snapshots live in `$XDG_CACHE_HOME/toktop/ao.json` (fallback `~/.cache/toktop/ao.json`);
+   all record the last good result and the time of the last attempt. Before spawning, toktop re-reads
    its cache and skips the fetch while the last attempt, successful or not, is younger than the
-   interval (unless `--refresh` is passed to `toktop models`). So several toktop windows don't
-   multiply calls, and a missing binary or an expired login isn't retried, with a 10 s wait, on
-   every start.
-8. **Read only what's needed.** Parse only the quota keys; never read, store or print account,
-   OAuth, API key or token fields from `~/.claude.json`, the agy output, `zai-usage` or OpenCode's
-   `auth.json`.
+   interval (unless `--refresh` is passed to `toktop models` or `--include-terminated` upgrades a
+   non-terminated `ao` cache). So several toktop windows don't multiply calls, and a missing binary
+   or an expired login isn't retried, with a 10 s wait, on every start.
+8. **Read only what's needed.** Parse only the required keys; never read, store or print account,
+   OAuth, API key or token fields from `~/.claude.json`, the agy output, `zai-usage`, OpenCode's
+   `auth.json`, or `ao project get --json` (`.config.env`).
 
 ## Consequences
 - **Harness-side write.** Running `claude` rewrites `~/.claude.json` (it updates

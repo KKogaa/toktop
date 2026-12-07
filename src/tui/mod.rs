@@ -14,6 +14,7 @@ use crate::quota::{QuotaSnapshot, Refresher};
 use crate::sources::{CollectedSource, Harness, Roots};
 use crate::usage::{now_ms, Window};
 
+pub mod ao;
 pub mod chrome;
 pub mod exhausted;
 pub mod headroom;
@@ -49,6 +50,7 @@ pub enum View {
     Headroom,
     Projects,
     Route,
+    Ao,
 }
 
 /// What a key press does.
@@ -59,6 +61,7 @@ pub enum Action {
     ToggleProjects,
     ToggleWorktrees,
     ToggleRoute,
+    ToggleAo,
     ToggleHelp,
     SelectWindow(Window),
     PreviousWindow,
@@ -162,6 +165,13 @@ pub const KEYMAP: &[KeyGroup] = &[
         bindings: &[(KeyCode::Char('r'), Action::ToggleRoute)],
     },
     KeyGroup {
+        label: "a",
+        short: "ao",
+        help: "toggle the Agent Orchestrator (ao) sessions view",
+        rank: 3,
+        bindings: &[(KeyCode::Char('a'), Action::ToggleAo)],
+    },
+    KeyGroup {
         label: "?",
         short: "help",
         help: "show or hide this key list (Esc closes it too)",
@@ -237,6 +247,10 @@ pub struct App {
     pub exhausted: exhausted::ExhaustedState,
     /// Selection and open chain for the route view.
     pub route: route::RouteState,
+    /// Cached/refreshed `ao` metadata for the `ao` sessions view.
+    pub ao_store: crate::ao::AoStore,
+    /// Selection and open detail state for the `ao` sessions view.
+    pub ao: ao::AoState,
 }
 
 impl Default for App {
@@ -256,6 +270,8 @@ impl Default for App {
             headroom: headroom::HeadroomState::default(),
             exhausted: exhausted::ExhaustedState::default(),
             route: route::RouteState::default(),
+            ao_store: crate::ao::AoStore::default(),
+            ao: ao::AoState::default(),
         }
     }
 }
@@ -341,6 +357,9 @@ impl App {
         if code == KeyCode::Esc && self.view == View::Route && self.route.go_back() {
             return Outcome::Continue;
         }
+        if code == KeyCode::Esc && self.view == View::Ao && self.ao.go_back() {
+            return Outcome::Continue;
+        }
         if self.view == View::Headroom {
             match action {
                 Some(Action::MoveUp) => {
@@ -405,6 +424,15 @@ impl App {
                 };
                 return Outcome::Continue;
             }
+            Action::ToggleAo => {
+                self.ao.reset();
+                self.view = if self.view == View::Ao {
+                    View::Home
+                } else {
+                    View::Ao
+                };
+                return Outcome::Continue;
+            }
             Action::ToggleHelp => {
                 self.help_open = !self.help_open;
                 return Outcome::Continue;
@@ -412,6 +440,9 @@ impl App {
             Action::MoveUp => {
                 if self.view == View::Route {
                     self.route.move_up();
+                }
+                if self.view == View::Ao {
+                    self.ao.move_up();
                 }
                 if self.view == View::Home {
                     self.home_selected = self.home_selected.saturating_sub(1);
@@ -427,6 +458,9 @@ impl App {
                 if self.view == View::Route {
                     self.route.move_down();
                 }
+                if self.view == View::Ao {
+                    self.ao.move_down();
+                }
                 if self.view == View::Home {
                     let rows = home::gauge_count(&self.quota);
                     self.home_selected = (self.home_selected + 1).min(rows.saturating_sub(1));
@@ -441,6 +475,9 @@ impl App {
             Action::Select => {
                 if self.view == View::Route {
                     self.route.select();
+                }
+                if self.view == View::Ao {
+                    self.ao.select();
                 }
                 if self.view == View::Home {
                     if let Some(harness) = home::harness_at(&self.quota, self.home_selected) {
@@ -563,6 +600,27 @@ fn draw_view(
             let preview = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
             route::render_state(frame, area, &preview, app.window, &app.route);
         }
+        View::Ao => {
+            let (prices, _) =
+                crate::pricing::Prices::load_or_builtin(&crate::pricing::config_path(roots));
+            let config = crate::ao::AoConfig::from_roots(roots, app.offline);
+            let opts = crate::ao::AoOptions {
+                project: None,
+                include_terminated: false,
+                window: app.window,
+            };
+            let report = crate::ao::report_from_store(
+                &app.ao_store,
+                roots,
+                fleet_paths,
+                app.collected.as_deref().unwrap_or(&[]),
+                &prices,
+                &config,
+                &opts,
+                now,
+            );
+            ao::render_state(frame, area, &report, app.window, app.offline, &app.ao);
+        }
     }
 }
 
@@ -604,8 +662,12 @@ fn event_loop(
     offline: bool,
 ) -> anyhow::Result<()> {
     let fleet_paths = FleetPaths::from_env(roots);
+    let ao_config = crate::ao::AoConfig::from_roots(roots, offline);
+    let ao_interval = ao_config.interval;
+    let mut ao_refresher = crate::ao::AoRefresher::new(ao_config, ao_interval);
     let mut app = App {
         offline,
+        ao_store: ao_refresher.latest(),
         ..App::default()
     };
     let mut collector = refresh::Collector::new(roots.clone(), interval);
@@ -615,6 +677,14 @@ fn event_loop(
     loop {
         let now_instant = Instant::now();
         collector.start_if_due(now_instant);
+        if app.view == View::Ao {
+            ao_refresher.start_if_due(now_instant);
+        }
+        let latest_ao = ao_refresher.latest();
+        if latest_ao != app.ao_store {
+            app.ao_store = latest_ao;
+            dirty = true;
+        }
         if let Some(results) = collector.poll_finished(now_instant) {
             app.apply_refresh(results);
             dirty = true;

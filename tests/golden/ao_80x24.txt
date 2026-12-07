@@ -1,0 +1,24 @@
+ toktop ao                                                5h  24h  7d  30d  all
+
+session       agent      model               feature              tokens    cost
+comecuenta-3  developer  claude-opus-5-5 (h… #14 comecuenta: r…   250.0k   $1.61
+toktop-10     orchestra… -                   toktop orchestrat…        -       -
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+j/k select  Enter details  1-5 window  a back  ? help  q quit
