@@ -6,5 +6,5 @@ claude-sonnet-4                15.0k   30.0k     $0.73   75%
 claude-sonnet-4-5-20250929-…    2000    4000     $0.10   75%
 mystery-model                   1000    2000       n/a   75%
 total                          58.0k  116.0k    $3.42*   75%
-* excl. unpriced models
+* excl. unpriced models; API-equivalent estimate
 Esc back  1-5 window  ? help  q quit

@@ -1,6 +1,6 @@
 # 0003. Offline pricing table, fleet-route as the only writer of its state
 
-- Status: accepted
+- Status: accepted; the pricing decision is partly superseded by [ADR 0005](0005-api-equivalent-pricing.md)
 - Date: 2026-11-30
 - Brief: [docs/product/toktop/brief.md](../product/toktop/brief.md)
 
@@ -12,7 +12,8 @@ know. toktop also shows and toggles fleet-route's exhausted marks.
 ## Decision
 - Prices: built-in table compiled into the binary, overridden by
   `~/.config/toktop/pricing.toml` with glob patterns (most specific match wins). Unknown models
-  show `n/a`, never `$0`. No network fetch.
+  show `n/a`, never `$0`. API-equivalent prices for subscription and local/free model IDs are
+  defined in ADR 0005. No network fetch.
 - fleet-route: read `fleet-models.json` (path from `$TOKTOP_FLEET_MODELS`, default
   `~/.aiglobal/fleet-models.json`) and `~/.local/state/dotagents/fleet-route.json`
   (`$XDG_STATE_HOME` aware). Changes go through `fleet-route mark <harness> exhausted|ok`; toktop

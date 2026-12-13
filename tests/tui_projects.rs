@@ -114,13 +114,7 @@ fn usage_by_project_sorts_descending_with_harness_split_and_cost() {
             2,
             500_000,
         ),
-        event(
-            Harness::Agy,
-            "unattributed",
-            "gemini-4-neon-high",
-            1,
-            300_000,
-        ),
+        event(Harness::Agy, "unattributed", "mystery-model-1", 1, 300_000),
         event(
             Harness::ClaudeCode,
             "/work/mixed",
@@ -128,13 +122,7 @@ fn usage_by_project_sorts_descending_with_harness_split_and_cost() {
             1,
             200_000,
         ),
-        event(
-            Harness::Agy,
-            "/work/mixed",
-            "gemini-4-neon-high",
-            1,
-            200_000,
-        ),
+        event(Harness::Agy, "/work/mixed", "mystery-model-1", 1, 200_000),
     ];
 
     let projects = usage_by_project(&events);
@@ -159,13 +147,13 @@ fn usage_by_project_sorts_descending_with_harness_split_and_cost() {
     let mixed = &projects[1];
     assert_eq!(mixed.totals.total(), 400_000);
     assert!((mixed.cost_usd.unwrap() - 0.60).abs() < 1e-6);
-    assert!(mixed.unpriced_models.contains("gemini-4-neon-high"));
+    assert!(mixed.unpriced_models.contains("mystery-model-1"));
     assert_eq!(format_cost(mixed), "$0.60*");
 
     let unattr = &projects[2];
     assert_eq!(unattr.totals.total(), 300_000);
     assert_eq!(unattr.cost_usd, None);
-    assert!(unattr.unpriced_models.contains("gemini-4-neon-high"));
+    assert!(unattr.unpriced_models.contains("mystery-model-1"));
     assert_eq!(format_cost(unattr), "n/a");
 }
 
@@ -309,7 +297,7 @@ fn projects_view_renders_sorted_projects_with_harness_split_and_cost() {
             vec![event(
                 Harness::Agy,
                 "unattributed",
-                "gemini-4-neon-high",
+                "mystery-model-1",
                 3,
                 500_000,
             )],

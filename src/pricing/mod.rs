@@ -1,4 +1,4 @@
-//! Estimated USD cost from per-model token prices (ADR 0003).
+//! Estimated USD cost from per-model token prices (ADR 0005).
 //!
 //! Prices come from `pricing.toml` overrides ([`overrides`]) first, then the built-in table
 //! in [`builtin`]. A model with no matching price has no
@@ -7,6 +7,7 @@
 mod builtin;
 mod overrides;
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use crate::usage::UsageTotals;
@@ -90,11 +91,16 @@ pub fn lookup(table: &[PriceEntry], model: &str) -> Option<Price> {
 /// Most specific pattern covering `model`: the most literal (non-wildcard) characters,
 /// then a pattern without `*`, then the most `?` wildcards, then the later entry.
 fn best_match<'a>(entries: impl Iterator<Item = (&'a str, Price)>, model: &str) -> Option<Price> {
-    let bare = model.strip_prefix("anthropic/");
+    let normalized = normalize_claude_model(model);
+    let bare = provider_model(model).map(normalize_claude_model);
     entries
         .enumerate()
         .filter(|(_, (pattern, _))| {
-            covers(pattern, model) || bare.is_some_and(|bare| covers(pattern, bare))
+            covers(pattern, model)
+                || covers(pattern, normalized.as_ref())
+                || bare
+                    .as_ref()
+                    .is_some_and(|bare| covers(pattern, bare.as_ref()))
         })
         .max_by_key(|(index, (pattern, _))| {
             (
@@ -107,17 +113,28 @@ fn best_match<'a>(entries: impl Iterator<Item = (&'a str, Price)>, model: &str) 
         .map(|(_, (_, price))| price)
 }
 
+fn provider_model(model: &str) -> Option<&str> {
+    let (provider, model) = model.split_once('/')?;
+    matches!(
+        provider,
+        "anthropic" | "zai-coding-plan" | "opencode" | "zai" | "openai" | "google"
+    )
+    .then_some(model)
+}
+
+fn normalize_claude_model(model: &str) -> Cow<'_, str> {
+    let claude_model = provider_model(model).unwrap_or(model);
+    if claude_model.starts_with("claude-") && claude_model.contains('.') {
+        Cow::Owned(claude_model.replace('.', "-"))
+    } else {
+        Cow::Borrowed(model)
+    }
+}
+
 fn literal_len(pattern: &str) -> usize {
     pattern.chars().filter(|c| !matches!(c, '*' | '?')).count()
 }
 
-/// Whether `pattern` covers `model`.
-///
-/// A pattern covers ids it matches as a glob (`*` any run of characters, `?` one
-/// character) and ids that extend such a match with a `-` suffix that is not a version
-/// number, so `claude-opus-5-5` covers `claude-opus-5-5-high` and `claude-opus-4` covers
-/// `claude-opus-4-20250514` but not `claude-opus-4-8`. An `anthropic/` provider prefix
-/// (OpenCode) is ignored by the caller.
 fn covers(pattern: &str, model: &str) -> bool {
     glob_match(pattern, model)
         || model
@@ -211,19 +228,57 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_provider_prefix_is_ignored() {
-        assert_eq!(price_of("anthropic/claude-sonnet-4"), Some(3.0));
+    fn provider_prefixes_are_ignored() {
+        for (model, expected) in [
+            ("anthropic/claude-sonnet-4", 3.0),
+            ("zai-coding-plan/glm-5.3-flash", 0.15),
+            ("opencode/glm-5-turbo", 1.20),
+            ("zai/glm-5.4", 1.40),
+            ("openai/gpt-6-luna", 0.10),
+            ("google/gemini-4-neon", 3.0),
+        ] {
+            assert_eq!(price_of(model), Some(expected), "{model}");
+        }
     }
 
     #[test]
-    fn plan_aliases_have_no_price() {
-        for model in [
-            "gemini-4-neon-high",
-            "gemini-4-hydrogen-low",
-            "gemini-3-pro",
-            "zai-coding-plan/glm-4.5",
-            "glm-4.5",
+    fn dotted_claude_versions_are_normalized_for_lookup() {
+        for (model, expected) in [
+            ("claude-haiku-5.5", 0.10),
+            ("claude-opus-5.5", 4.0),
+            ("claude-haiku-4.5", 1.0),
         ] {
+            assert_eq!(price_of(model), Some(expected), "{model}");
+        }
+    }
+
+    #[test]
+    fn new_price_families_cover_effort_suffixes() {
+        for (model, expected) in [
+            ("gemini-4-neon-high", 3.0),
+            ("gemini-4-hydrogen-low", 1.5),
+            ("glm-5.2-high", 1.40),
+            ("gpt-6.3-astra-low", 8.0),
+            ("mai-code-2-flash-high", 0.05),
+        ] {
+            assert_eq!(price_of(model), Some(expected), "{model}");
+        }
+    }
+
+    #[test]
+    fn free_and_local_model_ids_are_priced_at_zero() {
+        for model in [
+            "opencode/anthropic/claude-opus-free",
+            "openai/gemma4:26b",
+            "bonsai/custom-model",
+        ] {
+            assert_eq!(price_of(model), Some(0.0), "{model}");
+        }
+    }
+
+    #[test]
+    fn unknown_models_have_no_price() {
+        for model in ["gemini-3-pro", "zai-coding-plan/glm-4.5", "glm-4.5"] {
             assert_eq!(builtin_price(model), None, "{model}");
         }
     }
@@ -258,7 +313,7 @@ mod tests {
         let p = prices(&[("gemini-4-neon-*", 1.25)]);
         assert_eq!(p.price("gemini-4-neon-preview"), Some(rate(1.25)));
         assert_eq!(input_of(&p, "gemini-4-neon-high"), Some(1.25));
-        assert_eq!(input_of(&p, "gemini-4-hydrogen-low"), None);
+        assert_eq!(input_of(&p, "gemini-4-hydrogen-low"), Some(1.5));
     }
 
     #[test]
@@ -351,12 +406,18 @@ mod tests {
     }
 
     #[test]
-    fn every_builtin_entry_is_unique_and_positive() {
+    fn every_builtin_entry_is_unique_and_nonnegative() {
         let mut seen = BTreeSet::new();
         for entry in BUILTIN_PRICES {
             assert!(seen.insert(entry.model), "duplicate {}", entry.model);
             let p = entry.price;
-            assert!(p.input > 0.0 && p.output > 0.0 && p.cache_read > 0.0 && p.cache_write > 0.0);
+            assert!(
+                [p.input, p.output, p.cache_read, p.cache_write]
+                    .into_iter()
+                    .all(|rate| rate.is_finite() && rate >= 0.0),
+                "{}",
+                entry.model
+            );
             assert_eq!(builtin_price(entry.model), Some(p), "{}", entry.model);
         }
     }
