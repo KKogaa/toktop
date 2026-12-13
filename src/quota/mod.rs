@@ -53,6 +53,7 @@ impl QuotaWindow {
         match self {
             QuotaWindow::FiveHour => Some(18_000),
             QuotaWindow::Weekly => Some(604_800),
+            QuotaWindow::Monthly => Some(2_592_000),
         }
     }
 }
@@ -425,6 +426,7 @@ mod tests {
     fn window_seconds_matches_contract() {
         assert_eq!(QuotaWindow::FiveHour.window_seconds(), Some(18_000));
         assert_eq!(QuotaWindow::Weekly.window_seconds(), Some(604_800));
+        assert_eq!(QuotaWindow::Monthly.window_seconds(), Some(2_592_000));
     }
 
     #[test]

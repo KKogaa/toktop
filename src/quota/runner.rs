@@ -36,7 +36,6 @@ pub trait CommandRunner: Send + Sync {
         _env: &[(&str, &str)],
         timeout: Duration,
     ) -> Result<CommandOutput, RunError> {
-        let _ = env;
         self.run(program, args, timeout)
     }
 

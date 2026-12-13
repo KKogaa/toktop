@@ -223,13 +223,18 @@ fn convert_row(row: RawUsageRow) -> Result<Option<UsageEvent>, ()> {
     if input == 0 && output == 0 && cache_read == 0 && cache_write == 0 {
         return Ok(None);
     }
-    let project = non_empty(row.cwd)
-        .or_else(|| non_empty(row.repository))
+    let cwd = non_empty(row.cwd);
+    let repository = non_empty(row.repository);
+    let project = cwd
+        .clone()
+        .or_else(|| repository.clone())
         .unwrap_or_default();
     Ok(Some(UsageEvent {
         harness: Harness::Copilot,
         model,
         project,
+        cwd,
+        subagent: None,
         session: row.session_id.trim().to_owned(),
         timestamp: normalize_timestamp(row.created_at),
         input,

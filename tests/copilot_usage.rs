@@ -121,6 +121,8 @@ fn collect_db_subtracts_cache_tokens_from_input_and_joins_sessions() {
     assert_eq!(first.harness, Harness::Copilot);
     assert_eq!(first.model, "gpt-6-luna");
     assert_eq!(first.project, "/work/demo");
+    assert_eq!(first.cwd.as_deref(), Some("/work/demo"));
+    assert_eq!(first.subagent, None);
     assert_eq!(first.session, "s-1");
     assert_eq!(first.timestamp, "2026-12-07T23:05:10.243Z");
     assert_eq!(first.input, 1_000);
@@ -130,6 +132,7 @@ fn collect_db_subtracts_cache_tokens_from_input_and_joins_sessions() {
 
     let second = &usage.events[1];
     assert_eq!(second.project, "owner/fallback");
+    assert_eq!(second.cwd, None);
     assert_eq!(second.timestamp, "2026-12-07T22:00:00Z");
     assert_eq!(second.input, 2_000);
     assert_eq!(second.output, 100);
