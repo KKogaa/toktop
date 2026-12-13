@@ -335,6 +335,7 @@ fn route_keys_select_open_scroll_and_back_out() {
         view: View::Route,
         ..App::default()
     };
+    app.route_preview = Some(RoutePreview::load(&paths, None, now()));
     draw(&app, 60, 10);
     app.handle_key_at(KeyCode::Char('j'), now());
     app.handle_key_at(KeyCode::Char('j'), now());
@@ -368,6 +369,40 @@ fn route_keys_select_open_scroll_and_back_out() {
     assert!(!app.route.open);
     assert_eq!(app.view, View::Route);
     assert_eq!(app.handle_key_at(KeyCode::Esc, now()), Outcome::Quit);
+}
+
+#[test]
+fn tui_shows_pending_route_instead_of_an_unlabelled_local_pick() {
+    let (home, paths) = setup();
+    write_state(&paths.state, r#"{"marks": {}}"#);
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let mut app = App {
+        view: View::Route,
+        ..App::default()
+    };
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal
+        .draw(|frame| tui::draw(frame, &app, &roots, &paths, now()))
+        .unwrap();
+    let route_text = buffer_lines(terminal.backend().buffer()).join("\n");
+    assert!(
+        route_text.contains("loading fleet-route pick"),
+        "{route_text}"
+    );
+    assert!(!route_text.contains("gemini-4-neon-high"), "{route_text}");
+
+    app.view = View::Home;
+    terminal
+        .draw(|frame| tui::draw(frame, &app, &roots, &paths, now()))
+        .unwrap();
+    let home_text = buffer_lines(terminal.backend().buffer()).join("\n");
+    assert!(
+        home_text.contains("route loading fleet-route"),
+        "{home_text}"
+    );
+    assert!(!home_text.contains("gemini-4-neon-high"), "{home_text}");
 }
 
 #[test]
@@ -487,6 +522,7 @@ fn headroom_toggle_via_mark_runner_updates_route_view() {
 
     app.handle_key_with_headroom(KeyCode::Char('r'), now(), None, &runner);
     assert_eq!(app.view, View::Route);
+    app.route_preview = Some(RoutePreview::load(&paths, None, now()));
 
     let mut terminal = Terminal::new(TestBackend::new(220, 14)).unwrap();
     terminal

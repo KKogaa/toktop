@@ -9,7 +9,7 @@ use super::chrome::{self, Key};
 use super::exhausted::ExhaustedState;
 use super::overview;
 use super::theme::{self, Tone};
-use super::widgets::{gauge_line, GaugeRow};
+use super::widgets::{gauge_line, pace_display_width, GaugeRow};
 use crate::cache::{hit_ratio, CacheFields};
 use crate::fleet::{RoutePreview, DEFAULT_THRESHOLD, PRIMARY_ROLES};
 use crate::pricing::{config_path, CostEstimate, Prices};
@@ -26,7 +26,7 @@ pub struct HomeInput<'a> {
     pub quota: &'a [QuotaSnapshot],
     pub offline: bool,
     pub collected: Option<&'a [CollectedSource]>,
-    pub route: &'a RoutePreview,
+    pub route: Option<&'a RoutePreview>,
     pub roots: &'a Roots,
     pub now_ms: i64,
     /// Offset of the local time zone from UTC, for `as of HH:MM`.
@@ -360,6 +360,11 @@ pub fn body_lines(input: &HomeInput, width: u16, height: u16) -> Vec<Line<'stati
         .max()
         .unwrap_or(0)
         .min(MAX_LABEL);
+    let pace_width = rows
+        .iter()
+        .map(|row| pace_display_width(row.pace))
+        .max()
+        .unwrap_or(0);
     let mut lines: Vec<Line<'static>> = Vec::new();
     if rows.is_empty() {
         lines.push(muted(
@@ -391,6 +396,7 @@ pub fn body_lines(input: &HomeInput, width: u16, height: u16) -> Vec<Line<'stati
             },
             width.saturating_sub(2),
             label_width,
+            pace_width,
         );
         lines.push(Line::from(
             std::iter::once(gutter)
@@ -474,15 +480,18 @@ fn strip_lines(input: &HomeInput, width: usize) -> Vec<Line<'static>> {
 
 fn route_lines(input: &HomeInput, width: usize) -> Vec<Line<'static>> {
     let lead = "route ";
-    if !input.route.models_loaded || input.route.roles.is_empty() {
+    let Some(route) = input.route else {
+        return vec![muted(format!("{lead}loading fleet-route..."))];
+    };
+    if !route.models_loaded || route.roles.is_empty() {
         return vec![muted(format!("{lead}n/a (no fleet-models.json)"))];
     }
-    let items: Vec<(String, Style)> = route_items(input.route)
+    let items: Vec<(String, Style)> = route_items(route)
         .into_iter()
         .map(|(text, tone)| (text, theme::style(tone)))
         .collect();
     let mut lines = flow_lines(lead, &items, width);
-    if let Some(note) = input.route.source.estimate_notice() {
+    if let Some(note) = route.source.estimate_notice() {
         let indent = " ".repeat(lead.chars().count());
         let text = format!("{indent}{note}");
         lines.push(Line::from(Span::styled(

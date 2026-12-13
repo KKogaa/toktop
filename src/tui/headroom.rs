@@ -8,7 +8,7 @@ use ratatui::widgets::Paragraph;
 use super::chrome::{self, Key};
 use super::overview::format_tokens;
 use super::theme::{self, Tone};
-use super::widgets::{gauge_line, GaugeRow};
+use super::widgets::{gauge_line, pace_display_width, GaugeRow};
 use crate::fleet::{
     Availability, Calibration, Headroom, MarkCommand, MarkRunner, Meter, ModelHeadroom,
     OutputUsage, Until, DRIFT_THRESHOLD_PCT,
@@ -360,6 +360,15 @@ fn quota_lines(
         .max()
         .unwrap_or(0)
         .min(14);
+    let pace_width = snaps
+        .iter()
+        .flat_map(|snap| snap.windows.iter())
+        .filter(|window| {
+            !window.disabled && window.resets_at_ms.is_some_and(|reset| reset > now_ms)
+        })
+        .map(|window| pace_display_width(window.pace_at(now_ms).pace))
+        .max()
+        .unwrap_or(0);
     for snap in snaps {
         let as_of = snap.fetched_at_ms.map(|t| clock(t, now_ms));
         for w in snap.windows.iter().filter(|w| !w.disabled) {
@@ -381,7 +390,7 @@ fn quota_lines(
                 tone: gauge_tone(snap, w),
                 as_of: as_of.as_deref(),
             };
-            let mut line = gauge_line(&row, width.saturating_sub(2), label_width);
+            let mut line = gauge_line(&row, width.saturating_sub(2), label_width, pace_width);
             line.spans.insert(0, Span::raw("  "));
             lines.push(line);
         }

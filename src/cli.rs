@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::cache::{hit_ratio, model_saved_usd, saved_usd, CacheFields};
 use crate::fleet::{
     FleetPaths, Headroom, ModelHeadroomReport, RoleRouteReport, RouteCandidateReport, RoutePreview,
-    RouteSource, DEFAULT_ROUTE_TIMEOUT,
+    RouteSettings, RouteSource,
 };
 use crate::models::{
     build_report as build_models_report, report::write_table as write_models_table, ModelsConfig,
@@ -260,15 +260,16 @@ pub struct RouteReport {
 }
 
 /// Build the route preview report as of `now_ms`.
-pub fn route_at(roots: &Roots, now_ms: i64) -> RouteReport {
-    route_with_runner(
+pub fn route_at(roots: &Roots, now_ms: i64) -> anyhow::Result<RouteReport> {
+    let settings = RouteSettings::load(roots)?;
+    Ok(route_with_runner(
         roots,
         now_ms,
         &FleetPaths::from_env(roots),
         &SystemRunner,
-        DEFAULT_ROUTE_TIMEOUT,
+        settings.timeout,
         false,
-    )
+    ))
 }
 
 pub fn route_with_fleet(roots: &Roots, now_ms: i64, fleet_paths: &FleetPaths) -> RouteReport {
@@ -500,12 +501,13 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Some(Command::Route { json }) => {
+            let settings = RouteSettings::load(&roots)?;
             let report = route_with_runner(
                 &roots,
                 now_ms(),
                 &FleetPaths::from_env(&roots),
                 &SystemRunner,
-                DEFAULT_ROUTE_TIMEOUT,
+                settings.timeout,
                 cli.offline,
             );
             let mut out = std::io::stdout().lock();

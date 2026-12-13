@@ -94,6 +94,14 @@ pub fn render(frame: &mut Frame, area: Rect, preview: &RoutePreview, window: Win
     render_state(frame, area, preview, window, &RouteState::default());
 }
 
+pub fn render_pending(frame: &mut Frame, area: Rect, window: Window) {
+    let inner = chrome::frame(frame, area, "route", window, LIST_KEYS);
+    frame.render_widget(
+        Paragraph::new("loading fleet-route pick...").style(theme::style(Tone::Muted)),
+        inner,
+    );
+}
+
 /// Draw the route list, or the selected role's chain when `state.open`.
 pub fn render_state(
     frame: &mut Frame,

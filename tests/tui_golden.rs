@@ -12,11 +12,11 @@ use crossterm::event::KeyCode;
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use toktop::ao::{AgentConfig, AoPr, AoStore, CachedAoSession, ProjectAgentConfigs};
-use toktop::fleet::FleetPaths;
+use toktop::fleet::{FleetPaths, RoutePreview};
 use toktop::quota::{QuotaSnapshot, QuotaWindow, WindowQuota};
 use toktop::sources::{CollectedSource, Harness, Roots, Status};
 use toktop::tui::theme::Tone;
-use toktop::tui::widgets::{gauge_line, GaugeRow};
+use toktop::tui::widgets::{gauge_line, pace_display_width, GaugeRow};
 use toktop::tui::{self, App, Outcome, View};
 use toktop::usage::{parse_timestamp_ms, UsageEvent, Window};
 
@@ -184,10 +184,15 @@ fn hr_quota() -> Vec<QuotaSnapshot> {
 }
 
 fn app(view: View) -> App {
+    let collected = collected();
+    let roots = roots();
+    let paths = fleet_paths(&roots);
+    let route_preview = RoutePreview::load(&paths, Some(&collected), now());
     App {
         view,
         window: Window::H24,
-        collected: Some(collected()),
+        collected: Some(collected),
+        route_preview: Some(route_preview),
         ..App::default()
     }
 }
@@ -412,6 +417,21 @@ fn home_app(quota: Vec<QuotaSnapshot>) -> App {
 #[test]
 fn home_golden_frames() {
     check_all_sizes("home", &home_app(quota()));
+}
+
+#[test]
+fn startup_route_states_are_labeled_pending() {
+    let home = App {
+        view: View::Home,
+        ..App::default()
+    };
+    assert!(frame(&home, 80, 24).contains("route loading fleet-route..."));
+
+    let route = App {
+        view: View::Route,
+        ..App::default()
+    };
+    assert!(frame(&route, 80, 24).contains("loading fleet-route pick..."));
 }
 
 #[test]
@@ -705,14 +725,16 @@ fn route_chain_golden_frames() {
 
 /// Models with a not-allowed candidate and a role nothing can serve, and marks that exhaust
 /// a pool and two harnesses.
-fn frame_exhausted(app: &App, width: u16, height: u16) -> String {
+fn frame_exhausted(state: &App, width: u16, height: u16) -> String {
     let roots = roots();
     let paths = FleetPaths::resolve(
         &roots,
         Some(OsString::from("tests/fixtures/golden/route_models.json")),
         Some(OsString::from("tests/fixtures/golden/route_state")),
     );
-    render(width, height, |f| tui::draw(f, app, &roots, &paths, now()))
+    let mut app = state.clone();
+    app.route_preview = Some(RoutePreview::load(&paths, app.collected.as_deref(), now()));
+    render(width, height, |f| tui::draw(f, &app, &roots, &paths, now()))
 }
 
 fn check_exhausted(name: &str, app: &App) {
@@ -721,23 +743,35 @@ fn check_exhausted(name: &str, app: &App) {
     }
 }
 
+fn exhausted_app() -> App {
+    let roots = roots();
+    let paths = FleetPaths::resolve(
+        &roots,
+        Some(OsString::from("tests/fixtures/golden/route_models.json")),
+        Some(OsString::from("tests/fixtures/golden/route_state")),
+    );
+    let mut app = app(View::Route);
+    app.route_preview = Some(RoutePreview::load(&paths, app.collected.as_deref(), now()));
+    app
+}
+
 #[test]
 fn route_exhausted_golden_frames() {
-    check_exhausted("route_exhausted", &app(View::Route));
+    check_exhausted("route_exhausted", &exhausted_app());
 }
 
 #[test]
 fn route_exhausted_chain_golden_frames() {
-    let mut a = app(View::Route);
-    frame_exhausted(&a, 80, 24);
+    let mut a = exhausted_app();
+    frame(&a, 80, 24);
     a.handle_key_at(KeyCode::Enter, now());
     check_exhausted("route_exhausted_chain", &a);
 }
 
 #[test]
 fn route_no_eligible_chain_golden_frames() {
-    let mut a = app(View::Route);
-    frame_exhausted(&a, 80, 24);
+    let mut a = exhausted_app();
+    frame(&a, 80, 24);
     for _ in 0..4 {
         a.handle_key_at(KeyCode::Char('j'), now());
     }
@@ -857,10 +891,15 @@ fn gauge_frame(width: u16) -> String {
             as_of: Some("11:02"),
         },
     ];
+    let pace_width = rows
+        .iter()
+        .map(|row| pace_display_width(row.pace))
+        .max()
+        .unwrap_or(0);
     render(width, rows.len() as u16, |f| {
         let lines: Vec<_> = rows
             .iter()
-            .map(|r| gauge_line(r, usize::from(width), 10))
+            .map(|r| gauge_line(r, usize::from(width), 10, pace_width))
             .collect();
         f.render_widget(ratatui::widgets::Paragraph::new(lines), f.area());
     })

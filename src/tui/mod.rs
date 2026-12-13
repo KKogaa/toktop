@@ -9,7 +9,9 @@ use ratatui::layout::Flex;
 use ratatui::prelude::*;
 use ratatui::widgets::{Paragraph, Wrap};
 
-use crate::fleet::{FleetPaths, Headroom, MarkRunner, RoutePreview, SystemMarkRunner};
+use crate::fleet::{
+    FleetPaths, Headroom, MarkRunner, RoutePreview, RouteSettings, SystemMarkRunner,
+};
 use crate::quota::{QuotaSnapshot, Refresher};
 use crate::sources::{CollectedSource, Harness, Roots};
 use crate::usage::{now_ms, Window};
@@ -546,14 +548,6 @@ fn draw_view(
 ) {
     match app.view {
         View::Home => {
-            let local;
-            let preview = match &app.route_preview {
-                Some(cached) => cached,
-                None => {
-                    local = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
-                    &local
-                }
-            };
             home::render(
                 frame,
                 area,
@@ -562,7 +556,7 @@ fn draw_view(
                     quota: &app.quota,
                     offline: app.offline,
                     collected: app.collected.as_deref(),
-                    route: preview,
+                    route: app.route_preview.as_ref(),
                     roots,
                     now_ms: now,
                     utc_offset_secs: app.utc_offset_secs,
@@ -604,17 +598,10 @@ fn draw_view(
             roots,
             now,
         ),
-        View::Route => {
-            let local;
-            let preview = match &app.route_preview {
-                Some(cached) => cached,
-                None => {
-                    local = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
-                    &local
-                }
-            };
-            route::render_state(frame, area, preview, app.window, &app.route);
-        }
+        View::Route => match &app.route_preview {
+            Some(preview) => route::render_state(frame, area, preview, app.window, &app.route),
+            None => route::render_pending(frame, area, app.window),
+        },
         View::Ao => {
             let (prices, _) =
                 crate::pricing::Prices::load_or_builtin(&crate::pricing::config_path(roots));
@@ -663,8 +650,16 @@ pub fn run(
     quota: Option<&Refresher>,
     offline: bool,
 ) -> anyhow::Result<()> {
+    let route_settings = RouteSettings::load(roots)?;
     let mut terminal = ratatui::init();
-    let result = event_loop(&mut terminal, roots, interval, quota, offline);
+    let result = event_loop(
+        &mut terminal,
+        roots,
+        interval,
+        quota,
+        offline,
+        route_settings,
+    );
     ratatui::restore();
     result
 }
@@ -675,6 +670,7 @@ fn event_loop(
     interval: Duration,
     quota: Option<&Refresher>,
     offline: bool,
+    route_settings: RouteSettings,
 ) -> anyhow::Result<()> {
     let fleet_paths = FleetPaths::from_env(roots);
     let ao_config = crate::ao::AoConfig::from_roots(roots, offline);
@@ -690,6 +686,7 @@ fn event_loop(
         roots.clone(),
         fleet_paths.clone(),
         offline || quota.is_some(),
+        route_settings,
     );
     let poll_every = POLL_EVERY.min(interval);
     let mut last_draw: Option<Instant> = None;

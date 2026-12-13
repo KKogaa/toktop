@@ -8,14 +8,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::cache::{self, CacheStats, UsageCache};
-use crate::fleet::{FleetPaths, RoutePreview, DEFAULT_ROUTE_TIMEOUT};
+use crate::fleet::{FleetPaths, RoutePreview, RouteSettings};
 use crate::quota::{CommandRunner, SystemRunner};
 use crate::sources::{self, CollectedSource, Harness, Roots, Status};
 use crate::usage::now_ms;
 
 /// Default dashboard refresh interval in seconds.
 pub const DEFAULT_REFRESH_SECS: u64 = 2;
-pub const DEFAULT_ROUTE_REFRESH_SECS: u64 = 30;
 
 /// Outcome of refreshing a single harness.
 #[derive(Debug, Clone)]
@@ -256,13 +255,18 @@ pub struct RouteRefresher {
 }
 
 impl RouteRefresher {
-    pub fn spawn(roots: Roots, fleet_paths: FleetPaths, offline: bool) -> Self {
+    pub fn spawn(
+        roots: Roots,
+        fleet_paths: FleetPaths,
+        offline: bool,
+        settings: RouteSettings,
+    ) -> Self {
         Self::spawn_with_runner(
             roots,
             fleet_paths,
             offline,
-            Duration::from_secs(DEFAULT_ROUTE_REFRESH_SECS),
-            DEFAULT_ROUTE_TIMEOUT,
+            settings.refresh_interval,
+            settings.timeout,
             Arc::new(SystemRunner),
         )
     }

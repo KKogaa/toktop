@@ -11,6 +11,7 @@ pub mod mark;
 pub mod models;
 pub mod report;
 pub mod route;
+mod route_config;
 pub mod state;
 
 pub use limits::{Calibration, Meter, OutputUsage, DRIFT_THRESHOLD_PCT};
@@ -24,9 +25,9 @@ pub use report::{
 };
 pub use route::{
     resolve_fleet_route_binary, BalancedRoute, CandidateStatus, RoleRoute, RouteCandidate,
-    RoutePreview, RouteSource, DEFAULT_ROUTE_TIMEOUT, ESTIMATE_LABEL, FLEET_ROUTE_ENV,
-    PRIMARY_ROLES,
+    RoutePreview, RouteSource, ESTIMATE_LABEL, FLEET_ROUTE_ENV, PRIMARY_ROLES,
 };
+pub use route_config::RouteSettings;
 pub use state::{Mark, RouteState, Until};
 
 use crate::sources::Roots;

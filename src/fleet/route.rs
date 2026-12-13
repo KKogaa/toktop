@@ -22,7 +22,6 @@ use crate::usage::Window;
 pub const PRIMARY_ROLES: &[&str] = &["plan", "implement", "review", "scout"];
 pub const FLEET_ROUTE_ENV: &str = "TOKTOP_FLEET_ROUTE";
 pub const ESTIMATE_LABEL: &str = "estimate (fleet-route unavailable)";
-pub const DEFAULT_ROUTE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Windows checked against `harnesses.<h>.limits` in `fleet-route`.
 const LIMIT_WINDOWS: [Window; 2] = [Window::H5, Window::D7];

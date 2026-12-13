@@ -83,6 +83,16 @@ cache_write = 1.5
   reported as `path:line: error` (on stderr for `summary`, at the bottom of the dashboard) and
   toktop falls back to built-in prices.
 
+### Route timing
+Optional fleet-route timeout and TUI refresh settings live in `~/.config/toktop/config.toml`
+(`$XDG_CONFIG_HOME/toktop/config.toml` when set):
+```toml
+[route]
+timeout_seconds = 15
+refresh_interval_seconds = 30
+```
+Omitted values use the bundled defaults; both values must be positive.
+
 ## Quota left
 
 `toktop quota` prints Claude Code's 5h and weekly % used, % left, reset time (local) and the
