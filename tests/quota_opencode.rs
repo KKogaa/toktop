@@ -141,6 +141,11 @@ fn home_db_path(home: &TempDir) -> PathBuf {
     home.path().join(".local/share/opencode/opencode.db")
 }
 
+/// A creation time shortly before the reset times these tests use.
+fn recorded(seconds: i64) -> i64 {
+    at("2026-12-01T00:00:00Z") + seconds * 1_000
+}
+
 fn five_hour(text: &str) -> String {
     limit_row(&format!(
         "Usage limit reached for 5 hour. Your limit will reset at {text}"
@@ -270,7 +275,7 @@ fn zai_usage_failures_fall_back_to_429_with_error_and_never_invent_percentages()
     let home_429 = TempDir::new().unwrap();
     write_db(
         &home_db_path(&home_429),
-        &[(1, five_hour("2999-01-01 00:00:00"))],
+        &[(now_ms(), five_hour("2999-01-01 00:00:00"))],
     );
     let now = now_ms();
     let snaps = engine(
@@ -341,7 +346,7 @@ fn a_second_instance_reuses_cached_zai_usage_without_spawning() {
 
 #[test]
 fn a_future_429_means_exhausted_until_its_reset_in_utc_plus_8() {
-    let (_dir, path) = db(&[(1000, five_hour(RESET_TEXT))]);
+    let (_dir, path) = db(&[(recorded(1), five_hour(RESET_TEXT))]);
     let now = at("2026-12-01T06:30:00Z");
     let report = read_report(&path, now).unwrap().unwrap();
     let snap = report.snapshot;
@@ -360,7 +365,7 @@ fn a_future_429_means_exhausted_until_its_reset_in_utc_plus_8() {
 
 #[test]
 fn a_passed_reset_or_no_429_is_no_quota_data_not_a_percentage() {
-    let (_dir, path) = db(&[(1000, five_hour(RESET_TEXT))]);
+    let (_dir, path) = db(&[(recorded(1), five_hour(RESET_TEXT))]);
     let after = at("2026-12-01T07:00:40Z");
     let snap = read_report(&path, after).unwrap().unwrap().snapshot;
     assert!(snap
@@ -368,7 +373,7 @@ fn a_passed_reset_or_no_429_is_no_quota_data_not_a_percentage() {
         .iter()
         .all(|w| w.used_pct.is_none() && w.resets_at_ms.is_none()));
 
-    let (_dir, empty) = db(&[(1, r#"{"role":"assistant"}"#.to_owned())]);
+    let (_dir, empty) = db(&[(recorded(1), r#"{"role":"assistant"}"#.to_owned())]);
     let snap = read_report(&empty, after).unwrap().unwrap().snapshot;
     assert!(snap.windows.iter().all(|w| w.used_pct.is_none()));
 
@@ -383,7 +388,7 @@ fn a_passed_reset_or_no_429_is_no_quota_data_not_a_percentage() {
 fn only_the_newest_429_per_window_counts() {
     let newer = five_hour("2026-12-01 10:00:00");
     let older = five_hour("2026-12-01 20:00:00");
-    let (_dir, path) = db(&[(2000, newer), (1000, older)]);
+    let (_dir, path) = db(&[(recorded(1), older), (recorded(2), newer)]);
     let snap = read_report(&path, at("2026-12-01T01:00:00Z"))
         .unwrap()
         .unwrap()
@@ -398,12 +403,12 @@ fn only_the_newest_429_per_window_counts() {
 fn a_429_that_does_not_parse_is_skipped_and_counted() {
     let rows = [
         (
-            4000,
+            recorded(4),
             r#"{"error":{"data":{"statusCode":429,"message":"slow down"}}}"#.to_owned(),
         ),
-        (3000, "{not json 429".to_owned()),
-        (2000, five_hour("not a time at all!!!")),
-        (1000, five_hour(RESET_TEXT)),
+        (recorded(3), "{not json 429".to_owned()),
+        (recorded(2), five_hour("not a time at all!!!")),
+        (recorded(1), five_hour(RESET_TEXT)),
     ];
     let (_dir, path) = db(&rows);
     let report = read_report(&path, at("2026-12-01T06:30:00Z"))
@@ -414,9 +419,22 @@ fn a_429_that_does_not_parse_is_skipped_and_counted() {
 }
 
 #[test]
+fn a_429_older_than_the_weekly_window_is_not_read() {
+    let now = at("2026-12-01T06:30:00Z");
+    let week = 7 * 86_400_000;
+    let (_dir, path) = db(&[(now - week - 2 * 86_400_000, five_hour(RESET_TEXT))]);
+    let report = read_report(&path, now).unwrap().unwrap();
+    assert!(report.snapshot.windows.iter().all(|w| w.used_pct.is_none()));
+
+    let (_dir, path) = db(&[(now - week, five_hour(RESET_TEXT))]);
+    let report = read_report(&path, now).unwrap().unwrap();
+    assert_eq!(report.snapshot.windows[0].used_pct, Some(100.0));
+}
+
+#[test]
 fn a_weekly_limit_fills_the_weekly_window() {
     let row = limit_row("Weekly usage limit reached. Your limit will reset at 2026-12-07 00:00:00");
-    let (_dir, path) = db(&[(1, row)]);
+    let (_dir, path) = db(&[(recorded(0) - 60_000, row)]);
     let snap = read_report(&path, at("2026-12-01T00:00:00Z"))
         .unwrap()
         .unwrap()
@@ -440,7 +458,7 @@ fn the_engine_shows_exhausted_until_offline_without_spawning_and_forgets_it_afte
     // Far in the future, so it is live whenever the real clock is read.
     write_db(
         &home_db_path(&home),
-        &[(1, five_hour("2999-01-01 00:00:00"))],
+        &[(now_ms(), five_hour("2999-01-01 00:00:00"))],
     );
 
     let eng = engine(&home, true, Arc::new(NoSpawn));

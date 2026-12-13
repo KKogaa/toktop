@@ -1,10 +1,12 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use toktop::cache::{cache_path, resolve_cache_path, CACHE_VERSION};
 use toktop::sources::{self, claude, Harness, Roots};
+use toktop::tui::refresh::{LiveCache, CACHE_SAVE_INTERVAL};
 use toktop::usage::UsageTotals;
 
 const TS: &str = "2025-12-31T22:00:00.000Z";
@@ -571,6 +573,90 @@ fn tui_refresh_rebuilds_corrupt_cache_and_warms_subsequent_runs() {
     assert_eq!(warm_stats.files_reused, 1);
     assert_eq!(warm_stats.bytes_parsed, 0);
     assert_eq!(totals_for(&warm, Harness::ClaudeCode).input, 600);
+}
+
+#[test]
+fn dashboard_refreshes_write_the_cache_once_and_parse_only_appended_bytes() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let claude_dir = home.path().join(".claude/projects/demo");
+    fs::create_dir_all(&claude_dir).unwrap();
+    let transcript = claude_dir.join("s1.jsonl");
+    let first = claude_line("msg-0", "req-0", 100, 10);
+    fs::write(&transcript, &first).unwrap();
+
+    let mut live = LiveCache::open(roots.clone(), CACHE_SAVE_INTERVAL);
+    let start = Instant::now();
+    let (_, cold) = live.refresh(start);
+    assert_eq!(cold.bytes_parsed, first.len() as u64);
+
+    for tick in 1..=10u64 {
+        let line = claude_line(&format!("msg-{tick}"), &format!("req-{tick}"), 100, 10);
+        append(&transcript, &line);
+        let (_, stats) = live.refresh(start + Duration::from_secs(2 * tick));
+        assert_eq!(stats.bytes_parsed, line.len() as u64);
+        assert_eq!(stats.files_reparsed, 0);
+    }
+    assert_eq!(live.writes(), 1);
+
+    let (_, stats) = live.refresh(start + CACHE_SAVE_INTERVAL);
+    assert_eq!(stats.bytes_parsed, 0);
+    assert_eq!(live.writes(), 2);
+
+    append(&transcript, &claude_line("msg-11", "req-11", 100, 10));
+    live.refresh(start + CACHE_SAVE_INTERVAL + Duration::from_secs(2));
+    live.flush();
+    assert_eq!(live.writes(), 3);
+    let (saved, saved_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(saved_stats.bytes_parsed, 0);
+    assert_eq!(totals_for(&saved, Harness::ClaudeCode).input, 1_200);
+}
+
+#[test]
+fn a_half_written_line_is_read_once_it_is_complete_without_a_full_reparse() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let claude_dir = home.path().join(".claude/projects/demo");
+    let agy_dir = home
+        .path()
+        .join(".gemini/antigravity-cli/brain/conv-1/.system_generated/logs");
+    fs::create_dir_all(&claude_dir).unwrap();
+    fs::create_dir_all(&agy_dir).unwrap();
+    let claude = claude_dir.join("s1.jsonl");
+    let agy = agy_dir.join("transcript.jsonl");
+    let next_claude = claude_line("msg-2", "req-2", 200, 20);
+    let next_agy = agy_line("gemini-4-neon-medium", 400, 40);
+    let (claude_head, claude_tail) = next_claude.split_at(next_claude.len() / 2);
+    let (agy_head, agy_tail) = next_agy.split_at(next_agy.len() / 2);
+
+    fs::write(&claude, claude_line("msg-1", "req-1", 100, 10)).unwrap();
+    fs::write(&agy, agy_line("gemini-4-neon-medium", 300, 30)).unwrap();
+    sources::collect_with_stats(&roots);
+    append(&claude, claude_head);
+    append(&agy, agy_head);
+    sources::collect_with_stats(&roots);
+
+    append(&claude, claude_tail);
+    append(&agy, agy_tail);
+    let (done, stats) = sources::collect_with_stats(&roots);
+    assert_eq!(stats.files_reparsed, 0);
+    assert_eq!(stats.files_incremental, 2);
+    assert_eq!(
+        stats.bytes_parsed,
+        (next_claude.len() + next_agy.len()) as u64
+    );
+    assert_eq!(totals_for(&done, Harness::ClaudeCode).input, 300);
+    assert_eq!(totals_for(&done, Harness::Agy).input, 700);
+    assert!(done.iter().all(|source| source.warnings == 0));
+}
+
+fn append(path: &Path, text: &str) {
+    let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+    file.write_all(text.as_bytes()).unwrap();
 }
 
 #[test]

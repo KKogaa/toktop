@@ -2,8 +2,9 @@
 
 use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -23,18 +24,72 @@ pub struct HarnessRefresh {
     pub result: Result<CollectedSource, String>,
 }
 
-/// Collect usage for every harness independently so one failure cannot stop the others.
+pub const CACHE_SAVE_INTERVAL: Duration = Duration::from_secs(60);
+
+pub struct LiveCache {
+    roots: Roots,
+    path: PathBuf,
+    cache: UsageCache,
+    save_every: Duration,
+    last_save_attempt: Option<Instant>,
+    writes: u64,
+}
+
+impl LiveCache {
+    pub fn open(roots: Roots, save_every: Duration) -> Self {
+        let path = cache::cache_path(&roots);
+        let (cache, _) = UsageCache::load(&path);
+        let last_save_attempt = (!cache.is_dirty()).then(Instant::now);
+        Self {
+            roots,
+            path,
+            cache,
+            save_every,
+            last_save_attempt,
+            writes: 0,
+        }
+    }
+
+    pub fn refresh(&mut self, now: Instant) -> (Vec<HarnessRefresh>, CacheStats) {
+        let mut stats = CacheStats::default();
+        let results = Harness::ALL
+            .iter()
+            .map(|&harness| HarnessRefresh {
+                harness,
+                result: collect_harness_isolated(&self.roots, harness, &mut self.cache, &mut stats),
+            })
+            .collect();
+        let due = self.last_save_attempt.map_or(true, |saved| {
+            now.saturating_duration_since(saved) >= self.save_every
+        });
+        if due && self.cache.is_dirty() {
+            self.save(now);
+        }
+        (results, stats)
+    }
+
+    pub fn flush(&mut self) {
+        if self.cache.is_dirty() {
+            self.save(Instant::now());
+        }
+    }
+
+    pub fn writes(&self) -> u64 {
+        self.writes
+    }
+
+    fn save(&mut self, now: Instant) {
+        self.last_save_attempt = Some(now);
+        if self.cache.save_if_dirty(&self.path).is_ok() {
+            self.writes += 1;
+        }
+    }
+}
+
 pub fn collect_all(roots: &Roots) -> Vec<HarnessRefresh> {
-    let cache_file = cache::cache_path(roots);
-    let (mut usage_cache, _) = UsageCache::load(&cache_file);
-    let results = Harness::ALL
-        .iter()
-        .map(|&harness| HarnessRefresh {
-            harness,
-            result: collect_harness_isolated(roots, harness, &mut usage_cache),
-        })
-        .collect();
-    let _ = usage_cache.save_if_dirty(&cache_file);
+    let mut live = LiveCache::open(roots.clone(), CACHE_SAVE_INTERVAL);
+    let (results, _) = live.refresh(Instant::now());
+    live.flush();
     results
 }
 
@@ -42,7 +97,8 @@ pub fn collect_all(roots: &Roots) -> Vec<HarnessRefresh> {
 pub fn collect_harness(roots: &Roots, harness: Harness) -> Result<CollectedSource, String> {
     let cache_file = cache::cache_path(roots);
     let (mut usage_cache, _) = UsageCache::load(&cache_file);
-    let result = collect_harness_isolated(roots, harness, &mut usage_cache);
+    let result =
+        collect_harness_isolated(roots, harness, &mut usage_cache, &mut CacheStats::default());
     let _ = usage_cache.save_if_dirty(&cache_file);
     result
 }
@@ -51,6 +107,7 @@ fn collect_harness_isolated(
     roots: &Roots,
     harness: Harness,
     usage_cache: &mut UsageCache,
+    total: &mut CacheStats,
 ) -> Result<CollectedSource, String> {
     let mut scratch = UsageCache::default();
     match harness {
@@ -64,8 +121,7 @@ fn collect_harness_isolated(
     }
 
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let mut stats = CacheStats::default();
-        let collected = sources::collect_harness_cached(roots, harness, &mut scratch, &mut stats);
+        let collected = sources::collect_harness_cached(roots, harness, &mut scratch, total);
         if collected.status == Status::Found
             && collected.events.is_empty()
             && collected.warnings > 0
@@ -167,11 +223,25 @@ pub struct Collector {
     running: Option<JoinHandle<Vec<HarnessRefresh>>>,
     last_completed: Option<Instant>,
     started_initial: bool,
+    live: SharedCache,
 }
+
+type SharedCache = Arc<Mutex<Option<LiveCache>>>;
 
 impl Collector {
     pub fn new(roots: Roots, interval: Duration) -> Self {
-        Self::with_fn(interval, move || collect_all(&roots))
+        let live = SharedCache::default();
+        let shared = Arc::clone(&live);
+        let mut collector = Self::with_fn(interval, move || {
+            shared
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert_with(|| LiveCache::open(roots.clone(), CACHE_SAVE_INTERVAL))
+                .refresh(Instant::now())
+                .0
+        });
+        collector.live = live;
+        collector
     }
 
     pub fn with_fn<F>(interval: Duration, collect_fn: F) -> Self
@@ -184,6 +254,7 @@ impl Collector {
             running: None,
             last_completed: None,
             started_initial: false,
+            live: SharedCache::default(),
         }
     }
 
@@ -230,6 +301,15 @@ impl Collector {
         let handle = self.running.take()?;
         self.last_completed = Some(now);
         handle.join().ok()
+    }
+}
+
+impl Drop for Collector {
+    fn drop(&mut self) {
+        let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cache) = live.as_mut() {
+            cache.flush();
+        }
     }
 }
 

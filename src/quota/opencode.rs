@@ -32,6 +32,7 @@ const GROUP: &str = "z.ai";
 const ZAI_UTC_OFFSET_MS: i64 = 8 * 3_600_000;
 const RESET_MARKER: &str = "reset at ";
 const STAMP_LEN: usize = "2026-12-01 15:00:39".len();
+const LOOKBACK_MS: i64 = 8 * 86_400_000;
 
 #[derive(Debug)]
 pub struct OpencodeQuota {
@@ -269,13 +270,14 @@ pub fn read_report(db: &Path, now_ms: i64) -> Result<Option<OpencodeReport>, Str
         return Ok(None);
     }
     let conn = open_read_only(db).map_err(|e| format!("cannot open opencode.db: {e}"))?;
+    // No ORDER BY: SQLite would sort the large `data` column through a temp file on disk.
     let mut stmt = conn
         .prepare(
-            "SELECT time_created, data FROM message WHERE data LIKE '%429%' ORDER BY time_created DESC",
+            "SELECT time_created, data FROM message WHERE time_created >= ?1 AND data LIKE '%429%'",
         )
         .map_err(|e| format!("unsupported opencode.db schema: {e}"))?;
     let rows = stmt
-        .query_map([], |row| {
+        .query_map([now_ms.saturating_sub(LOOKBACK_MS)], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })
         .map_err(|e| format!("cannot read opencode.db: {e}"))?;
@@ -287,6 +289,7 @@ pub fn read_report(db: &Path, now_ms: i64) -> Result<Option<OpencodeReport>, Str
             Ok(Row::Other) => {}
         }
     }
+    limits.sort_by_key(|limit| std::cmp::Reverse(limit.created_at_ms));
     Ok(Some(build(&limits, warnings, now_ms)))
 }
 

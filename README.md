@@ -106,7 +106,7 @@ group (Gemini, Claude and GPT) is listed with both windows; a disabled bucket re
 without a reset time reads `no reset time`, and with `--offline` agy shows as unknown until a
 fetch has been cached.
 OpenCode runs `zai-usage --json` the same way for z.ai's 5h and weekly % used and reset times,
-falling back to the offline z.ai 429 "exhausted until" rows in `opencode.db` when `zai-usage` is
+falling back to the offline z.ai 429 "exhausted until" rows of the last 8 days in `opencode.db` when `zai-usage` is
 unavailable or fails (or when a fresher 429 beats an older snapshot).
 `--offline` never starts any process. See [ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
 Copilot premium requests are fetched from GitHub with `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`,
