@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::io::Write;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -140,6 +141,18 @@ pub enum Command {
         /// Limit token/cost attribution to one time window (5h, 24h, 7d, 30d, all). Defaults to all.
         #[arg(long)]
         window: Option<Window>,
+    },
+    /// Print token usage and estimated cost grouped by working directory, harness, model and subagent.
+    Cost {
+        /// Print machine-readable JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+        /// Limit report to one time window (5h, 24h, 7d, 30d, all). Defaults to 30d.
+        #[arg(long)]
+        window: Option<Window>,
+        /// Filter to one or more working directories (includes subfolders).
+        #[arg(long = "cwd")]
+        cwds: Vec<PathBuf>,
     },
 }
 
@@ -586,6 +599,21 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
                 writeln!(out)?;
             } else {
                 crate::ao::write_table(&mut out, &report, now)?;
+            }
+            Ok(())
+        }
+        Some(Command::Cost { json, window, cwds }) => {
+            let (prices, notice) = Prices::load_or_builtin(&config_path(&roots));
+            if let Some(notice) = notice {
+                eprintln!("warning: {notice}");
+            }
+            let report = crate::cost::cost_at(&roots, window, &cwds, &prices, now_ms());
+            let mut out = std::io::stdout().lock();
+            if json {
+                serde_json::to_writer_pretty(&mut out, &report)?;
+                writeln!(out)?;
+            } else {
+                crate::cost::write_table(&mut out, &report)?;
             }
             Ok(())
         }

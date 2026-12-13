@@ -3,6 +3,7 @@
 pub mod ao;
 pub mod cache;
 pub mod cli;
+pub mod cost;
 pub mod fleet;
 pub mod models;
 pub mod pricing;
