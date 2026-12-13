@@ -107,11 +107,12 @@ pub(crate) fn collect_cached(
             continue;
         };
         let stamp = FileStamp::from_metadata(&meta);
+        let subagent_stamp = subagent_meta_stamp(file);
 
         let unchanged = cache
             .claude_files
             .get(&key)
-            .is_some_and(|cached| cached.stamp == stamp);
+            .is_some_and(|cached| cached.stamp == stamp && cached.subagent_stamp == subagent_stamp);
         if unchanged {
             stats.files_reused += 1;
             continue;
@@ -119,6 +120,7 @@ pub(crate) fn collect_cached(
 
         let can_append = cache.claude_files.get(&key).is_some_and(|cached| {
             cached.stamp.ino == stamp.ino
+                && cached.subagent_stamp == subagent_stamp
                 && stamp.size > cached.stamp.size
                 && cached.offset == cached.stamp.size
         });
@@ -145,6 +147,7 @@ pub(crate) fn collect_cached(
                 size: read.end_offset,
                 ..stamp
             };
+            entry.subagent_stamp = subagent_stamp;
             stats.files_incremental += 1;
             stats.bytes_parsed += read.bytes_read;
             cache.mark_dirty();
@@ -161,6 +164,7 @@ pub(crate) fn collect_cached(
                         size: read.end_offset,
                         ..stamp
                     },
+                    subagent_stamp,
                     offset: read.complete_offset,
                     entries: read.entries,
                     warnings: read.warnings,
@@ -215,6 +219,12 @@ fn subagent_for_file(path: &Path) -> Option<String> {
     let bytes = fs::read(meta_path).ok()?;
     let meta: SubagentMeta = serde_json::from_slice(&bytes).ok()?;
     meta.agent_type.filter(|t| !t.is_empty())
+}
+
+fn subagent_meta_stamp(path: &Path) -> Option<FileStamp> {
+    fs::metadata(path.with_extension("meta.json"))
+        .ok()
+        .map(|meta| FileStamp::from_metadata(&meta))
 }
 
 fn read_file_from(

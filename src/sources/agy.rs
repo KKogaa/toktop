@@ -11,7 +11,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
@@ -22,7 +21,6 @@ use crate::usage::UsageEvent;
 
 const UNATTRIBUTED_PROJECT: &str = "unattributed";
 const SUMMARIES_DB_FILENAME: &str = "conversation_summaries.db";
-const BUSY_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub fn roots(home: &Path) -> Vec<PathBuf> {
     ["antigravity-acp", "antigravity-cli"]
@@ -302,9 +300,7 @@ fn load_conversation_meta(brain_root: &Path) -> HashMap<String, ConversationMeta
     let Ok(conn) = Connection::open_with_flags(&db_path, flags) else {
         return HashMap::new();
     };
-    if conn.busy_timeout(BUSY_TIMEOUT).is_err()
-        || conn.execute_batch("PRAGMA query_only = ON;").is_err()
-    {
+    if conn.execute_batch("PRAGMA query_only = ON;").is_err() {
         return HashMap::new();
     }
     let Ok(mut stmt) = conn.prepare(

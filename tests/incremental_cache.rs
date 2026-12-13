@@ -184,6 +184,42 @@ fn appended_claude_lines_parse_only_new_bytes_and_preserve_dedup() {
 }
 
 #[test]
+fn changed_claude_subagent_metadata_reparses_cached_transcript() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let transcript = home
+        .path()
+        .join(".claude/projects/demo/sess-1/subagents/agent-1.jsonl");
+    fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    fs::write(&transcript, claude_line("msg-1", "req-1", 100, 20)).unwrap();
+    let sidecar = transcript.with_extension("meta.json");
+    fs::write(&sidecar, r#"{"agentType":"reviewer"}"#).unwrap();
+
+    let (first, first_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(first_stats.files_reparsed, 1);
+    let first_claude = first
+        .iter()
+        .find(|source| source.harness == Harness::ClaudeCode)
+        .unwrap();
+    assert_eq!(first_claude.events[0].subagent.as_deref(), Some("reviewer"));
+
+    fs::write(&sidecar, r#"{"agentType":"reviewer-two"}"#).unwrap();
+    let (second, second_stats) = sources::collect_with_stats(&roots);
+    assert_eq!(second_stats.files_reparsed, 1);
+    assert_eq!(second_stats.files_reused, 0);
+    let second_claude = second
+        .iter()
+        .find(|source| source.harness == Harness::ClaudeCode)
+        .unwrap();
+    assert_eq!(
+        second_claude.events[0].subagent.as_deref(),
+        Some("reviewer-two")
+    );
+}
+
+#[test]
 fn claude_cross_file_dedup_survives_cache_and_file_deletion() {
     let home = tempfile::tempdir().unwrap();
     let roots = Roots {
