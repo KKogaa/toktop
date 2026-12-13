@@ -145,12 +145,11 @@ use toktop::api::{self, QuotaConfig, Roots, Window};
 let roots = Roots::from_env()?;
 let now = api::now_ms();
 // Never spawns; call api::quota_refresh off the UI thread to fetch what is due.
-for snap in api::quota_cached(&roots, QuotaConfig::default(), now) {
-    for w in &snap.windows {
-        let pace = w.pace_at(now);
-        println!("{:?}/{} {}: {:?}% used, resets {:?}, pace {:?}, stale {}",
-            snap.harness, snap.group, w.window.label(), w.used_pct, w.resets_at_ms, pace.pace, snap.stale);
-    }
+let snapshots = api::quota_cached(&roots, QuotaConfig::default(), now);
+for (snap, w) in snapshots.iter().flat_map(|s| s.windows.iter().map(move |w| (s, w))) {
+    let pace = w.pace_at(now);
+    println!("{:?}/{} {}: {:?}% used, resets {:?}, pace {:?}, stale {}",
+        snap.harness, snap.group, w.window.label(), w.used_pct, w.resets_at_ms, pace.pace, snap.stale);
 }
 let (cost, _pricing_warning) = api::cost(&roots, Some(Window::D7), &[], now);
 println!("{} cost rows", cost.entries.len());

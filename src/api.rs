@@ -4,19 +4,19 @@
 //! `default-features = false`. The `toktop` CLI uses these same functions, so the data matches
 //! `toktop quota --json` and `toktop cost --json`.
 //!
-//! Stability: the returned types are the `--json` contract. Their fields only change together
-//! with [`JSON_SCHEMA_VERSION`]; new optional fields may be added.
+//! Stability: fields of the returned types, both the `--json` documents and the quota snapshots,
+//! are only removed, renamed or repurposed together with [`JSON_SCHEMA_VERSION`]; new optional
+//! fields may be added, so read these types rather than building or exhaustively matching them.
 //!
 //! ```no_run
 //! use toktop::api::{self, QuotaConfig, Roots};
 //!
 //! let roots = Roots::from_env()?;
 //! let now = api::now_ms();
-//! for snap in api::quota_cached(&roots, QuotaConfig::default(), now) {
-//!     for w in &snap.windows {
-//!         let pace = w.pace_at(now);
-//!         println!("{:?} {} {}: {:?}% used, pace {:?}", snap.harness, snap.group, w.window.label(), w.used_pct, pace.pace);
-//!     }
+//! let snapshots = api::quota_cached(&roots, QuotaConfig::default(), now);
+//! for (snap, w) in snapshots.iter().flat_map(|s| s.windows.iter().map(move |w| (s, w))) {
+//!     let pace = w.pace_at(now);
+//!     println!("{:?} {} {}: {:?}% used, pace {:?}", snap.harness, snap.group, w.window.label(), w.used_pct, pace.pace);
 //! }
 //! # Ok::<(), anyhow::Error>(())
 //! ```
