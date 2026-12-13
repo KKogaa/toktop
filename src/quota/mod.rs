@@ -45,6 +45,42 @@ impl QuotaWindow {
             QuotaWindow::Weekly => "weekly",
         }
     }
+
+    pub fn window_seconds(self) -> Option<u64> {
+        match self {
+            QuotaWindow::FiveHour => Some(18_000),
+            QuotaWindow::Weekly => Some(604_800),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowPace {
+    pub window_seconds: Option<u64>,
+    pub elapsed_pct: Option<f64>,
+    pub pace: Option<f64>,
+}
+
+pub fn compute_window_pace(
+    window_seconds: Option<u64>,
+    used_pct: Option<f64>,
+    resets_at_ms: Option<i64>,
+    now_ms: i64,
+) -> WindowPace {
+    let window_seconds = window_seconds.filter(|&secs| secs > 0);
+    let elapsed_pct = window_seconds.zip(resets_at_ms).map(|(secs, resets)| {
+        let remaining_secs = resets.saturating_sub(now_ms) as f64 / 1000.0;
+        (100.0 * (1.0 - remaining_secs / secs as f64)).clamp(0.0, 100.0)
+    });
+    let pace = used_pct
+        .filter(|u| u.is_finite())
+        .zip(elapsed_pct.filter(|&e| e >= 1.0))
+        .map(|(used, elapsed)| used / elapsed);
+    WindowPace {
+        window_seconds,
+        elapsed_pct,
+        pace,
+    }
 }
 
 /// One quota window. `used_pct` is `None` when the vendor did not say: unknown is never 0 or 100.
@@ -68,6 +104,15 @@ impl WindowQuota {
 
     pub fn left_pct(&self) -> Option<f64> {
         self.used_pct.map(|used| 100.0 - used)
+    }
+
+    pub fn pace_at(&self, now_ms: i64) -> WindowPace {
+        compute_window_pace(
+            self.window.window_seconds(),
+            self.used_pct,
+            self.resets_at_ms,
+            now_ms,
+        )
     }
 }
 
@@ -344,5 +389,93 @@ impl Refresher {
 impl Drop for Refresher {
     fn drop(&mut self) {
         let _ = self.stop.send(());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn approx(actual: Option<f64>, expected: f64) {
+        let value = actual.expect("expected Some(f64)");
+        assert!(
+            (value - expected).abs() < 1e-6,
+            "got {value}, expected {expected}"
+        );
+    }
+
+    #[test]
+    fn window_seconds_matches_contract() {
+        assert_eq!(QuotaWindow::FiveHour.window_seconds(), Some(18_000));
+        assert_eq!(QuotaWindow::Weekly.window_seconds(), Some(604_800));
+    }
+
+    #[test]
+    fn pace_normal_five_hour_and_weekly() {
+        let now = 1_700_000_000_000_i64;
+        let five_reset = now + 9_000_000;
+        let five = compute_window_pace(Some(18_000), Some(60.0), Some(five_reset), now);
+        assert_eq!(five.window_seconds, Some(18_000));
+        approx(five.elapsed_pct, 50.0);
+        approx(five.pace, 1.2);
+
+        let weekly_remaining_ms = ((1.0_f64 - 0.71) * 604_800.0 * 1000.0).round() as i64;
+        let weekly = compute_window_pace(
+            Some(604_800),
+            Some(74.0),
+            Some(now + weekly_remaining_ms),
+            now,
+        );
+        assert_eq!(weekly.window_seconds, Some(604_800));
+        approx(weekly.elapsed_pct, 71.0);
+        assert!((weekly.pace.unwrap() - (74.0 / 71.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn pace_clamps_elapsed_pct_at_zero_and_hundred() {
+        let now = 1_700_000_000_000_i64;
+        let far_future = compute_window_pace(Some(18_000), Some(20.0), Some(now + 36_000_000), now);
+        approx(far_future.elapsed_pct, 0.0);
+        assert_eq!(far_future.pace, None);
+
+        let passed = compute_window_pace(Some(18_000), Some(45.0), Some(now - 60_000), now);
+        approx(passed.elapsed_pct, 100.0);
+        approx(passed.pace, 0.45);
+    }
+
+    #[test]
+    fn pace_is_null_when_elapsed_under_one_and_present_at_one() {
+        let now = 1_700_000_000_000_i64;
+        let under_one = compute_window_pace(Some(18_000), Some(5.0), Some(now + 17_900_000), now);
+        assert!(under_one.elapsed_pct.unwrap() < 1.0);
+        assert_eq!(under_one.pace, None);
+
+        let at_one = compute_window_pace(Some(18_000), Some(5.0), Some(now + 17_820_000), now);
+        approx(at_one.elapsed_pct, 1.0);
+        approx(at_one.pace, 5.0);
+    }
+
+    #[test]
+    fn pace_handles_missing_resets_used_and_unknown_window() {
+        let now = 1_700_000_000_000_i64;
+        let no_reset = compute_window_pace(Some(18_000), Some(50.0), None, now);
+        assert_eq!(no_reset.window_seconds, Some(18_000));
+        assert_eq!(no_reset.elapsed_pct, None);
+        assert_eq!(no_reset.pace, None);
+
+        let no_used = compute_window_pace(Some(18_000), None, Some(now + 9_000_000), now);
+        assert_eq!(no_used.window_seconds, Some(18_000));
+        approx(no_used.elapsed_pct, 50.0);
+        assert_eq!(no_used.pace, None);
+
+        let unknown_window = compute_window_pace(None, Some(50.0), Some(now + 9_000_000), now);
+        assert_eq!(unknown_window.window_seconds, None);
+        assert_eq!(unknown_window.elapsed_pct, None);
+        assert_eq!(unknown_window.pace, None);
+
+        let zero_window = compute_window_pace(Some(0), Some(50.0), Some(now + 9_000_000), now);
+        assert_eq!(zero_window.window_seconds, None);
+        assert_eq!(zero_window.elapsed_pct, None);
+        assert_eq!(zero_window.pace, None);
     }
 }

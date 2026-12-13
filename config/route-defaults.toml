@@ -1,0 +1,3 @@
+[route]
+timeout_seconds = 15
+refresh_interval_seconds = 30

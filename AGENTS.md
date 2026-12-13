@@ -34,9 +34,12 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/status.rs` — `toktop status` one-line tmux summary (pure formatter over cached `QuotaSnapshot`s; never spawns, no escape codes).
 - `src/fleet/` — read-only fleet-route readers: `models.rs` (fleet-models.json, pools, globs, roles),
   `state.rs` (fleet-route.json marks), `limits.rs` (`Meter`: output tokens vs the harness's
-  per-window `limits`, warning at `threshold`, default 0.8), `route.rs` (`RoutePreview`: per-role
-  picked model and fallback chain mirroring `fleet-route pick`); `Headroom::load` gives each allowed
-  model's exhausted/ok state and its harness's limits. Paths from `FleetPaths`
+  per-window `limits`, warning at `threshold`, default 0.8), `route.rs` (`RoutePreview`: resolves each
+  role via `fleet-route pick <role> --json --no-sync` using `$TOKTOP_FLEET_ROUTE`, `PATH`, or
+  `~/.aiglobal/bin/fleet-route`, falling back to the local offline estimate labelled
+  `estimate (fleet-route unavailable)` when unavailable), `route_config.rs` (typed route timeout
+  and TUI refresh settings from `config.toml`); `Headroom::load` gives each allowed model's
+  exhausted/ok state and its harness's limits. Paths from `FleetPaths`
   (`$TOKTOP_FLEET_MODELS`, `$XDG_STATE_HOME`).
 - `src/sources/` — one module per harness (`claude.rs`, `agy.rs`, `opencode.rs`) that turns local
   logs into usage events. `mod.rs` holds `Harness`, `Roots`, detection and `collect` (reads every

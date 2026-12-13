@@ -142,3 +142,45 @@ fn finishes_well_within_the_budget_on_a_warm_cache() {
     run(home.path(), &[]);
     assert!(start.elapsed().as_millis() < 200, "{:?}", start.elapsed());
 }
+
+#[test]
+fn over_pace_window_appends_short_marker_on_one_line() {
+    use toktop::quota::{QuotaSnapshot, QuotaWindow, WindowQuota};
+    use toktop::sources::Harness;
+
+    let now = 1_700_000_000_000_i64;
+    let snaps = vec![
+        QuotaSnapshot {
+            harness: Harness::ClaudeCode,
+            group: "all".to_owned(),
+            windows: vec![WindowQuota {
+                window: QuotaWindow::FiveHour,
+                used_pct: Some(50.0),
+                resets_at_ms: Some(now + 13_500_000),
+                disabled: false,
+            }],
+            fetched_at_ms: Some(now),
+            source: "claude-usage".to_owned(),
+            stale: false,
+            error: None,
+        },
+        QuotaSnapshot {
+            harness: Harness::Opencode,
+            group: "z.ai".to_owned(),
+            windows: vec![WindowQuota {
+                window: QuotaWindow::FiveHour,
+                used_pct: Some(20.0),
+                resets_at_ms: Some(now + 9_000_000),
+                disabled: false,
+            }],
+            fetched_at_ms: Some(now),
+            source: "zai-usage".to_owned(),
+            stale: false,
+            error: None,
+        },
+    ];
+    let line = toktop::status::line_at(&snaps, 1.25, now);
+    assert_eq!(line, "claude 50% ↑ · opencode 80% · $1.25");
+    assert_eq!(line.lines().count(), 1);
+    assert!(!line.contains('\u{1b}'));
+}

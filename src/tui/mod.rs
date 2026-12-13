@@ -9,7 +9,9 @@ use ratatui::layout::Flex;
 use ratatui::prelude::*;
 use ratatui::widgets::{Paragraph, Wrap};
 
-use crate::fleet::{FleetPaths, Headroom, MarkRunner, RoutePreview, SystemMarkRunner};
+use crate::fleet::{
+    FleetPaths, Headroom, MarkRunner, RoutePreview, RouteSettings, SystemMarkRunner,
+};
 use crate::quota::{QuotaSnapshot, Refresher};
 use crate::sources::{CollectedSource, Harness, Roots};
 use crate::usage::{now_ms, Window};
@@ -251,6 +253,7 @@ pub struct App {
     pub ao_store: crate::ao::AoStore,
     /// Selection and open detail state for the `ao` sessions view.
     pub ao: ao::AoState,
+    pub route_preview: Option<RoutePreview>,
 }
 
 impl Default for App {
@@ -272,6 +275,7 @@ impl Default for App {
             route: route::RouteState::default(),
             ao_store: crate::ao::AoStore::default(),
             ao: ao::AoState::default(),
+            route_preview: None,
         }
     }
 }
@@ -544,7 +548,6 @@ fn draw_view(
 ) {
     match app.view {
         View::Home => {
-            let preview = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
             home::render(
                 frame,
                 area,
@@ -553,7 +556,7 @@ fn draw_view(
                     quota: &app.quota,
                     offline: app.offline,
                     collected: app.collected.as_deref(),
-                    route: &preview,
+                    route: app.route_preview.as_ref(),
                     roots,
                     now_ms: now,
                     utc_offset_secs: app.utc_offset_secs,
@@ -595,11 +598,10 @@ fn draw_view(
             roots,
             now,
         ),
-        View::Route => {
-            // Re-read on every redraw so a fleet-route change shows on the next refresh.
-            let preview = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
-            route::render_state(frame, area, &preview, app.window, &app.route);
-        }
+        View::Route => match &app.route_preview {
+            Some(preview) => route::render_state(frame, area, preview, app.window, &app.route),
+            None => route::render_pending(frame, area, app.window),
+        },
         View::Ao => {
             let (prices, _) =
                 crate::pricing::Prices::load_or_builtin(&crate::pricing::config_path(roots));
@@ -648,8 +650,16 @@ pub fn run(
     quota: Option<&Refresher>,
     offline: bool,
 ) -> anyhow::Result<()> {
+    let route_settings = RouteSettings::load(roots)?;
     let mut terminal = ratatui::init();
-    let result = event_loop(&mut terminal, roots, interval, quota, offline);
+    let result = event_loop(
+        &mut terminal,
+        roots,
+        interval,
+        quota,
+        offline,
+        route_settings,
+    );
     ratatui::restore();
     result
 }
@@ -660,6 +670,7 @@ fn event_loop(
     interval: Duration,
     quota: Option<&Refresher>,
     offline: bool,
+    route_settings: RouteSettings,
 ) -> anyhow::Result<()> {
     let fleet_paths = FleetPaths::from_env(roots);
     let ao_config = crate::ao::AoConfig::from_roots(roots, offline);
@@ -671,6 +682,12 @@ fn event_loop(
         ..App::default()
     };
     let mut collector = refresh::Collector::new(roots.clone(), interval);
+    let route_refresher = refresh::RouteRefresher::spawn(
+        roots.clone(),
+        fleet_paths.clone(),
+        offline || quota.is_some(),
+        route_settings,
+    );
     let poll_every = POLL_EVERY.min(interval);
     let mut last_draw: Option<Instant> = None;
     let mut dirty = true;
@@ -687,12 +704,20 @@ fn event_loop(
         }
         if let Some(results) = collector.poll_finished(now_instant) {
             app.apply_refresh(results);
+            route_refresher.set_collected(app.collected.clone());
             dirty = true;
         }
         if let Some(refresher) = quota {
             let latest = refresher.latest();
             if latest != app.quota {
                 app.quota = latest;
+                route_refresher.trigger();
+                dirty = true;
+            }
+        }
+        if let Some(latest_route) = route_refresher.latest() {
+            if app.route_preview.as_ref() != Some(&latest_route) {
+                app.route_preview = Some(latest_route);
                 dirty = true;
             }
         }
@@ -716,6 +741,8 @@ fn event_loop(
                 let current_headroom =
                     (app.view == View::Headroom).then(|| Headroom::load(&fleet_paths, now));
                 let mark_runner = SystemMarkRunner::default();
+                let headroom_feedback = app.headroom.feedback.clone();
+                let exhausted_feedback = app.exhausted.feedback.clone();
                 match app.handle_key_with_headroom(
                     key.code,
                     now,
@@ -725,6 +752,11 @@ fn event_loop(
                     Outcome::Quit => return Ok(()),
                     Outcome::Refresh => collector.start(),
                     Outcome::Continue => {}
+                }
+                if app.headroom.feedback != headroom_feedback
+                    || app.exhausted.feedback != exhausted_feedback
+                {
+                    route_refresher.trigger();
                 }
                 dirty = true;
             }

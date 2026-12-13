@@ -10,6 +10,7 @@ use serde::Serialize;
 use crate::cache::{hit_ratio, model_saved_usd, saved_usd, CacheFields};
 use crate::fleet::{
     FleetPaths, Headroom, ModelHeadroomReport, RoleRouteReport, RouteCandidateReport, RoutePreview,
+    RouteSettings, RouteSource,
 };
 use crate::models::{
     build_report as build_models_report, report::write_table as write_models_table, ModelsConfig,
@@ -17,8 +18,8 @@ use crate::models::{
 };
 use crate::pricing::{config_path, CostEstimate, Prices};
 use crate::quota::{
-    write_table as write_quota_table, QuotaConfig, QuotaEngine, QuotaReport, Refresher,
-    SystemRunner,
+    write_table as write_quota_table, CommandRunner, QuotaConfig, QuotaEngine, QuotaReport,
+    Refresher, SystemRunner,
 };
 use crate::sources::{self, Harness, ModelUsage, Roots, SourceStatus, Status};
 use crate::usage::{
@@ -238,9 +239,19 @@ pub struct Summary {
     pub warnings: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RouteReportSource {
+    FleetRoute,
+    Estimate,
+}
+
 #[derive(Debug, Serialize)]
 pub struct RouteReport {
     pub schema_version: u32,
+    pub source: RouteReportSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Per-role routing decisions in canonical order, or `None` when `fleet-models.json`
     /// could not be read.
     pub roles: Option<Vec<RoleRouteReport>>,
@@ -249,17 +260,56 @@ pub struct RouteReport {
 }
 
 /// Build the route preview report as of `now_ms`.
-pub fn route_at(roots: &Roots, now_ms: i64) -> RouteReport {
-    route_with_fleet(roots, now_ms, &FleetPaths::from_env(roots))
+pub fn route_at(roots: &Roots, now_ms: i64) -> anyhow::Result<RouteReport> {
+    let settings = RouteSettings::load(roots)?;
+    Ok(route_with_runner(
+        roots,
+        now_ms,
+        &FleetPaths::from_env(roots),
+        &SystemRunner,
+        settings.timeout,
+        false,
+    ))
 }
 
-/// Build the route preview report as of `now_ms` using explicit fleet-route paths.
 pub fn route_with_fleet(roots: &Roots, now_ms: i64, fleet_paths: &FleetPaths) -> RouteReport {
     let collected = sources::collect(roots);
     let preview = RoutePreview::load(fleet_paths, Some(&collected), now_ms);
+    route_from_preview(preview)
+}
+
+pub fn route_with_runner(
+    roots: &Roots,
+    now_ms: i64,
+    fleet_paths: &FleetPaths,
+    runner: &dyn CommandRunner,
+    timeout: Duration,
+    offline: bool,
+) -> RouteReport {
+    let collected = sources::collect(roots);
+    let preview = RoutePreview::resolve(
+        roots,
+        fleet_paths,
+        Some(&collected),
+        now_ms,
+        runner,
+        timeout,
+        offline,
+    );
+    route_from_preview(preview)
+}
+
+fn route_from_preview(preview: RoutePreview) -> RouteReport {
+    let source = match preview.source {
+        RouteSource::FleetRoute => RouteReportSource::FleetRoute,
+        RouteSource::Estimate { .. } | RouteSource::Local => RouteReportSource::Estimate,
+    };
+    let note = preview.source.estimate_notice();
     let roles = preview.report();
     RouteReport {
         schema_version: JSON_SCHEMA_VERSION,
+        source,
+        note,
         roles,
         warnings: preview.notices,
     }
@@ -355,7 +405,10 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             let snapshots = engine.refresh(now);
             let mut out = std::io::stdout().lock();
             if json {
-                serde_json::to_writer_pretty(&mut out, &QuotaReport::new(&snapshots, cli.offline))?;
+                serde_json::to_writer_pretty(
+                    &mut out,
+                    &QuotaReport::at(&snapshots, cli.offline, now),
+                )?;
                 writeln!(out)?;
             } else {
                 write_quota_table(&mut out, &snapshots, now)?;
@@ -378,7 +431,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             writeln!(
                 std::io::stdout().lock(),
                 "{}",
-                crate::status::line(&snapshots, cost)
+                crate::status::line_at(&snapshots, cost, now)
             )?;
             Ok(())
         }
@@ -448,7 +501,15 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Some(Command::Route { json }) => {
-            let report = route_with_fleet(&roots, now_ms(), &FleetPaths::from_env(&roots));
+            let settings = RouteSettings::load(&roots)?;
+            let report = route_with_runner(
+                &roots,
+                now_ms(),
+                &FleetPaths::from_env(&roots),
+                &SystemRunner,
+                settings.timeout,
+                cli.offline,
+            );
             let mut out = std::io::stdout().lock();
             if json {
                 serde_json::to_writer_pretty(&mut out, &report)?;
@@ -532,34 +593,83 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 fn write_route_table(out: &mut impl Write, report: &RouteReport) -> std::io::Result<()> {
+    if let Some(note) = &report.note {
+        writeln!(out, "note: {note}")?;
+    }
     if let Some(roles) = &report.roles {
-        if roles.is_empty() {
-            writeln!(out, "no roles configured in fleet-models.json")?;
-        } else {
-            writeln!(out, "{:<12}  {:<34}  fallback chain", "role", "picked")?;
-            for role in roles {
-                let picked = match (&role.harness, &role.model, &role.effort) {
-                    (Some(h), Some(m), Some(e)) => format!("{h} {m} ({e})"),
-                    (Some(h), Some(m), None) => format!("{h} {m}"),
-                    _ => "no eligible model".to_owned(),
-                };
-                let fallback = if role.fallback.is_empty() {
-                    "none".to_owned()
-                } else {
-                    role.fallback
-                        .iter()
-                        .map(format_route_candidate)
-                        .collect::<Vec<_>>()
-                        .join(" -> ")
-                };
-                writeln!(out, "{:<12}  {:<34}  {fallback}", role.role, picked)?;
-            }
-        }
+        write_route_roles(out, roles)?;
     }
     for warning in &report.warnings {
         writeln!(out, "warning: {warning}")?;
     }
     Ok(())
+}
+
+fn write_route_roles(out: &mut impl Write, roles: &[RoleRouteReport]) -> std::io::Result<()> {
+    if roles.is_empty() {
+        return writeln!(out, "no roles configured in fleet-models.json");
+    }
+    writeln!(out, "{:<12}  {:<34}  fallback chain", "role", "picked")?;
+    for role in roles {
+        write_route_role(out, role)?;
+    }
+    Ok(())
+}
+
+fn format_role_pick(role: &RoleRouteReport) -> String {
+    match (&role.harness, &role.model, &role.effort) {
+        (Some(h), Some(m), Some(e)) => format!("{h} {m} ({e})"),
+        (Some(h), Some(m), None) => format!("{h} {m}"),
+        _ => "no eligible model".to_owned(),
+    }
+}
+
+fn format_skipped_label(skipped: &crate::fleet::SkippedCandidateReport) -> String {
+    match &skipped.effort {
+        Some(effort) => format!("{} {} ({effort})", skipped.harness, skipped.model),
+        None => format!("{} {}", skipped.harness, skipped.model),
+    }
+}
+
+fn write_route_role_warnings(out: &mut impl Write, warnings: &[String]) -> std::io::Result<()> {
+    for warning in warnings {
+        writeln!(out, "  warning: {warning}")?;
+    }
+    Ok(())
+}
+
+fn write_route_role_skipped(
+    out: &mut impl Write,
+    skipped: &[crate::fleet::SkippedCandidateReport],
+) -> std::io::Result<()> {
+    for item in skipped {
+        writeln!(
+            out,
+            "  skipped {}: {}",
+            format_skipped_label(item),
+            item.reason
+        )?;
+    }
+    Ok(())
+}
+
+fn write_route_role(out: &mut impl Write, role: &RoleRouteReport) -> std::io::Result<()> {
+    let picked = format_role_pick(role);
+    let fallback = if role.fallback.is_empty() {
+        "none".to_owned()
+    } else {
+        role.fallback
+            .iter()
+            .map(format_route_candidate)
+            .collect::<Vec<_>>()
+            .join(" -> ")
+    };
+    writeln!(out, "{:<12}  {:<34}  {fallback}", role.role, picked)?;
+    if let Some(balanced) = &role.balanced {
+        writeln!(out, "  balanced: {}", balanced.reason)?;
+    }
+    write_route_role_warnings(out, &role.warnings)?;
+    write_route_role_skipped(out, &role.skipped)
 }
 
 fn format_route_candidate(cand: &RouteCandidateReport) -> String {

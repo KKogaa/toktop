@@ -335,6 +335,7 @@ fn route_keys_select_open_scroll_and_back_out() {
         view: View::Route,
         ..App::default()
     };
+    app.route_preview = Some(RoutePreview::load(&paths, None, now()));
     draw(&app, 60, 10);
     app.handle_key_at(KeyCode::Char('j'), now());
     app.handle_key_at(KeyCode::Char('j'), now());
@@ -368,6 +369,40 @@ fn route_keys_select_open_scroll_and_back_out() {
     assert!(!app.route.open);
     assert_eq!(app.view, View::Route);
     assert_eq!(app.handle_key_at(KeyCode::Esc, now()), Outcome::Quit);
+}
+
+#[test]
+fn tui_shows_pending_route_instead_of_an_unlabelled_local_pick() {
+    let (home, paths) = setup();
+    write_state(&paths.state, r#"{"marks": {}}"#);
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let mut app = App {
+        view: View::Route,
+        ..App::default()
+    };
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal
+        .draw(|frame| tui::draw(frame, &app, &roots, &paths, now()))
+        .unwrap();
+    let route_text = buffer_lines(terminal.backend().buffer()).join("\n");
+    assert!(
+        route_text.contains("loading fleet-route pick"),
+        "{route_text}"
+    );
+    assert!(!route_text.contains("gemini-4-neon-high"), "{route_text}");
+
+    app.view = View::Home;
+    terminal
+        .draw(|frame| tui::draw(frame, &app, &roots, &paths, now()))
+        .unwrap();
+    let home_text = buffer_lines(terminal.backend().buffer()).join("\n");
+    assert!(
+        home_text.contains("route loading fleet-route"),
+        "{home_text}"
+    );
+    assert!(!home_text.contains("gemini-4-neon-high"), "{home_text}");
 }
 
 #[test]
@@ -487,6 +522,7 @@ fn headroom_toggle_via_mark_runner_updates_route_view() {
 
     app.handle_key_with_headroom(KeyCode::Char('r'), now(), None, &runner);
     assert_eq!(app.view, View::Route);
+    app.route_preview = Some(RoutePreview::load(&paths, None, now()));
 
     let mut terminal = Terminal::new(TestBackend::new(220, 14)).unwrap();
     terminal
@@ -495,4 +531,246 @@ fn headroom_toggle_via_mark_runner_updates_route_view() {
     let lines = buffer_lines(terminal.backend().buffer());
     let plan_line = lines.iter().find(|l| l.contains("plan")).unwrap();
     assert!(plan_line.contains("claude-code opus (high)"), "{plan_line}");
+}
+
+#[test]
+fn tui_route_and_home_show_balanced_reason_warnings_and_estimate_label() {
+    use toktop::fleet::{BalancedRoute, RoleRoute, RouteCandidate, RouteSource};
+
+    let balanced_preview = RoutePreview {
+        roles: vec![RoleRoute {
+            role: "implement".to_owned(),
+            agents: vec!["developer".to_owned()],
+            candidates: vec![
+                RouteCandidate {
+                    harness: "agy".to_owned(),
+                    model: "gemini-4-neon-medium".to_owned(),
+                    effort: None,
+                    status: CandidateStatus::Skipped {
+                        reason: "gemini pool exhausted".to_owned(),
+                    },
+                },
+                RouteCandidate {
+                    harness: "claude-code".to_owned(),
+                    model: "sonnet".to_owned(),
+                    effort: Some("medium".to_owned()),
+                    status: CandidateStatus::Fallback,
+                },
+                RouteCandidate {
+                    harness: "agy".to_owned(),
+                    model: "claude-opus-5-5-medium".to_owned(),
+                    effort: None,
+                    status: CandidateStatus::Picked,
+                },
+            ],
+            balanced: Some(BalancedRoute {
+                from_harness: Some("claude-code".to_owned()),
+                from_model: Some("sonnet".to_owned()),
+                reason: "claude-code sonnet pace 1.40; agy claude-opus-5-5-medium pace 0.80"
+                    .to_owned(),
+            }),
+            warnings: vec!["toktop: weekly quota 74% used".to_owned()],
+        }],
+        notices: Vec::new(),
+        models_loaded: true,
+        source: RouteSource::FleetRoute,
+    };
+
+    let list_text = buffer_lines(&render_buffer(&balanced_preview, 90, 14)).join("\n");
+    assert!(
+        list_text.contains("agy claude-opus-5-5-medium"),
+        "{list_text}"
+    );
+    assert!(
+        list_text.contains("balanced: claude-code sonnet pace 1.40"),
+        "{list_text}"
+    );
+    assert!(
+        list_text.contains("toktop: weekly quota 74% used"),
+        "{list_text}"
+    );
+    assert!(
+        !list_text.contains("estimate (fleet-route unavailable)"),
+        "{list_text}"
+    );
+
+    let mut state = toktop::tui::route::RouteState::default();
+    render_state_buffer(&balanced_preview, &state, 90, 18);
+    state.select();
+    let detail_text =
+        buffer_lines(&render_state_buffer(&balanced_preview, &state, 90, 18)).join("\n");
+    assert!(
+        detail_text.contains("balanced: claude-code sonnet pace 1.40"),
+        "{detail_text}"
+    );
+    assert!(
+        detail_text.contains("toktop: weekly quota 74% used"),
+        "{detail_text}"
+    );
+    assert!(
+        detail_text.contains("agy claude-opus-5-5-medium  picked"),
+        "{detail_text}"
+    );
+    assert!(
+        detail_text.contains("claude-code sonnet (medium)  fallback"),
+        "{detail_text}"
+    );
+    assert!(
+        detail_text.contains("gemini pool exhausted"),
+        "{detail_text}"
+    );
+
+    let (home, paths) = setup();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let mut estimate = RoutePreview::load(&paths, None, now());
+    estimate.source = RouteSource::Estimate {
+        reason: "fleet-route not found".to_owned(),
+    };
+
+    let route_est = buffer_lines(&render_buffer(&estimate, 80, 14)).join("\n");
+    assert!(route_est.contains("route · estimate"), "{route_est}");
+    assert!(
+        route_est.contains("estimate (fleet-route unavailable)"),
+        "{route_est}"
+    );
+
+    let app = App {
+        view: View::Home,
+        route_preview: Some(estimate),
+        ..App::default()
+    };
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal
+        .draw(|frame| tui::draw(frame, &app, &roots, &paths, now()))
+        .unwrap();
+    let home_text = buffer_lines(terminal.backend().buffer()).join("\n");
+    assert!(
+        home_text.contains("estimate (fleet-route unavailable)"),
+        "{home_text}"
+    );
+}
+
+#[test]
+fn route_refresher_runs_off_render_loop_caches_and_falls_back_on_timeout() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::{Duration, Instant};
+    use toktop::fleet::RouteSource;
+    use toktop::quota::{CommandOutput, CommandRunner, RunError};
+    use toktop::tui::refresh::RouteRefresher;
+
+    struct BlockingRunner {
+        calls: AtomicUsize,
+        started: Mutex<Option<mpsc::Sender<()>>>,
+        release: Mutex<mpsc::Receiver<()>>,
+        fail_after_first: bool,
+    }
+
+    impl CommandRunner for BlockingRunner {
+        fn run(
+            &self,
+            _program: &str,
+            args: &[&str],
+            _timeout: Duration,
+        ) -> Result<CommandOutput, RunError> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                if let Some(tx) = self.started.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let _ = self
+                    .release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5));
+            }
+            if self.fail_after_first && n >= 4 {
+                return Err(RunError::Timeout(Duration::from_secs(1)));
+            }
+            let role = args.get(1).copied().unwrap_or("plan");
+            let stdout = format!(
+                r#"{{"role":"{role}","harness":"agy","model":"claude-opus-5-5-medium","skipped":[]}}"#
+            );
+            Ok(CommandOutput {
+                status: Some(0),
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    let (home, paths) = setup();
+    let aiglobal_bin = home.path().join(".aiglobal/bin/fleet-route");
+    fs::create_dir_all(aiglobal_bin.parent().unwrap()).unwrap();
+    fs::write(&aiglobal_bin, "#!/bin/sh\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&aiglobal_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let runner = Arc::new(BlockingRunner {
+        calls: AtomicUsize::new(0),
+        started: Mutex::new(Some(started_tx)),
+        release: Mutex::new(release_rx),
+        fail_after_first: true,
+    });
+
+    let begun = Instant::now();
+    let refresher = RouteRefresher::spawn_with_runner(
+        roots,
+        paths,
+        false,
+        Duration::from_secs(60),
+        Duration::from_secs(1),
+        runner.clone(),
+    );
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        refresher.latest().is_none(),
+        "never blocks while fetch is in flight"
+    );
+    assert!(begun.elapsed() < Duration::from_secs(5));
+
+    release_tx.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let first = loop {
+        if let Some(preview) = refresher.latest() {
+            break preview;
+        }
+        assert!(Instant::now() < deadline, "route preview never published");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(first.source, RouteSource::FleetRoute);
+    assert_eq!(
+        first.role("implement").unwrap().picked().unwrap().model,
+        "claude-opus-5-5-medium"
+    );
+
+    refresher.trigger();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let fallback = loop {
+        if let Some(preview) = refresher.latest() {
+            if preview.source.is_estimate() {
+                break preview;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timeout fallback never published"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(fallback
+        .source
+        .estimate_notice()
+        .unwrap()
+        .contains("estimate (fleet-route unavailable)"));
 }

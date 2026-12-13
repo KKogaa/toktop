@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use common::{assert_golden, render, SIZES};
 use crossterm::event::KeyCode;
-use toktop::fleet::{FleetPaths, MarkCommand, MarkError, MarkRunner};
+use toktop::fleet::{FleetPaths, MarkCommand, MarkError, MarkRunner, RoutePreview};
 use toktop::quota::{QuotaSnapshot, QuotaWindow, WindowQuota};
 use toktop::sources::{Harness, Roots};
 use toktop::tui::{self, App, Outcome, View};
@@ -73,6 +73,7 @@ fn app(paths: &FleetPaths) -> App {
         collected: Some(Vec::new()),
         ..App::default()
     };
+    app.route_preview = Some(RoutePreview::load(paths, app.collected.as_deref(), now()));
     app.exhausted.refresh(&app.quota, paths, now());
     app
 }

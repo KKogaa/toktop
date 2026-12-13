@@ -29,17 +29,36 @@ fn write_state(paths: &FleetPaths, state: &str) {
     fs::write(&paths.state, state).unwrap();
 }
 
-fn run_cli(home: &Path, args: &[&str], fleet_models: Option<&Path>) -> Output {
+fn run_cli_with_env(
+    home: &Path,
+    args: &[&str],
+    fleet_models: Option<&Path>,
+    fleet_route: Option<&Path>,
+    extra_env: &[(&str, &str)],
+) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_toktop"));
     cmd.args(args)
         .env("HOME", home)
         .env_remove("XDG_STATE_HOME")
-        .env_remove("XDG_CONFIG_HOME");
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("FLEET_ROUTE_TOKTOP");
     match fleet_models {
         Some(p) => cmd.env("TOKTOP_FLEET_MODELS", p),
         None => cmd.env_remove("TOKTOP_FLEET_MODELS"),
     };
+    match fleet_route {
+        Some(p) => cmd.env("TOKTOP_FLEET_ROUTE", p),
+        None => cmd.env_remove("TOKTOP_FLEET_ROUTE"),
+    };
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
     cmd.output().unwrap()
+}
+
+fn run_cli(home: &Path, args: &[&str], fleet_models: Option<&Path>) -> Output {
+    let missing = home.join("no-fleet-route");
+    run_cli_with_env(home, args, fleet_models, Some(&missing), &[])
 }
 
 fn parse_stdout(output: &Output) -> Value {
@@ -301,5 +320,273 @@ fn cli_route_json_and_text_end_to_end() {
     assert!(
         text.contains("plan") && text.contains("no eligible model"),
         "{text}"
+    );
+    assert!(
+        text.contains("estimate (fleet-route unavailable)"),
+        "{text}"
+    );
+}
+
+fn write_executable(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn cli_route_uses_fleet_route_json_for_balanced_picks_warnings_skipped_and_exit_3() {
+    let home = tempfile::tempdir().unwrap();
+    let (_roots, _paths) = setup_models(home.path());
+    let env_log = home.path().join("env.log");
+    let script = home.path().join("fake-fleet-route");
+    write_executable(
+        &script,
+        &format!(
+            r#"#!/bin/sh
+if [ "$1" != "pick" ] || [ "$3" != "--json" ] || [ "$4" != "--no-sync" ]; then
+  echo "unexpected args: $*" >&2
+  exit 9
+fi
+echo "FLEET_ROUTE_TOKTOP=$FLEET_ROUTE_TOKTOP" >> "{}"
+case "$2" in
+  plan)
+    cat <<'EOF'
+{{
+  "role": "plan",
+  "harness": "agy",
+  "model": "claude-opus-5-5-high",
+  "warnings": ["toktop: weekly quota 74% used, resets 2026-12-14T19:59:00Z"],
+  "balanced": {{
+    "from": {{ "harness": "claude-code", "model": "opus", "pace": 1.4 }},
+    "reason": "claude-code opus pace 1.40; agy claude-opus-5-5-high pace 0.80"
+  }},
+  "skipped": [
+    {{ "harness": "agy", "model": "gemini-4-neon-high", "skipped": "gemini pool marked exhausted" }}
+  ]
+}}
+EOF
+    ;;
+  implement)
+    cat <<'EOF'
+{{
+  "role": "implement",
+  "harness": "agy",
+  "model": "claude-opus-5-5-medium",
+  "balanced": {{
+    "from": {{ "harness": "claude-code", "model": "sonnet", "used_pct": 74 }},
+    "reason": "claude-code sonnet is 74% used (soft limit 60%); agy claude-opus-5-5-medium is 58% used"
+  }},
+  "skipped": [
+    {{ "harness": "agy", "model": "gemini-4-neon-medium", "skipped": "gemini pool exhausted" }}
+  ]
+}}
+EOF
+    ;;
+  review)
+    cat <<'EOF'
+{{
+  "role": "review",
+  "harness": "claude-code",
+  "model": "opus",
+  "effort": "high",
+  "skipped": []
+}}
+EOF
+    ;;
+  scout)
+    cat <<'EOF'
+{{
+  "role": "scout",
+  "available": false,
+  "skipped": [
+    {{ "harness": "agy", "model": "gemini-4-neon-low", "skipped": "quota 100% used" }},
+    {{ "harness": "claude-code", "model": "sonnet", "effort": "low", "skipped": "marked exhausted" }}
+  ]
+}}
+EOF
+    exit 3
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+"#,
+            env_log.display()
+        ),
+    );
+
+    let json_report = parse_stdout(&run_cli_with_env(
+        home.path(),
+        &["route", "--json"],
+        None,
+        Some(&script),
+        &[],
+    ));
+    assert_eq!(json_report["schema_version"], toktop::JSON_SCHEMA_VERSION);
+    assert_eq!(json_report["source"], "fleet-route");
+    assert!(json_report.get("note").is_none());
+    assert_eq!(json_report["warnings"], json!([]));
+
+    let implement = find_role(&json_report, "implement");
+    assert_eq!(implement["harness"], "agy");
+    assert_eq!(implement["model"], "claude-opus-5-5-medium");
+    assert_eq!(
+        implement["balanced"]["reason"],
+        "claude-code sonnet is 74% used (soft limit 60%); agy claude-opus-5-5-medium is 58% used"
+    );
+    assert_eq!(implement["balanced"]["from"]["harness"], "claude-code");
+    assert_eq!(implement["balanced"]["from"]["model"], "sonnet");
+    assert_eq!(implement["skipped"].as_array().unwrap().len(), 1);
+    assert_eq!(implement["skipped"][0]["reason"], "gemini pool exhausted");
+    let fallback_models: Vec<&str> = implement["fallback"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["model"].as_str().unwrap())
+        .collect();
+    assert!(fallback_models.contains(&"sonnet"), "{fallback_models:?}");
+    assert!(fallback_models.contains(&"auto"), "{fallback_models:?}");
+
+    let plan = find_role(&json_report, "plan");
+    assert_eq!(plan["harness"], "agy");
+    assert_eq!(plan["model"], "claude-opus-5-5-high");
+    assert_eq!(
+        plan["warnings"],
+        json!(["toktop: weekly quota 74% used, resets 2026-12-14T19:59:00Z"])
+    );
+
+    let scout = find_role(&json_report, "scout");
+    assert!(scout["harness"].is_null());
+    assert!(scout["model"].is_null());
+    assert_eq!(scout["skipped"].as_array().unwrap().len(), 2);
+
+    let text_out = run_cli_with_env(
+        home.path(),
+        &["--offline", "route"],
+        None,
+        Some(&script),
+        &[],
+    );
+    assert!(text_out.status.success());
+    let text = String::from_utf8(text_out.stdout).unwrap();
+    assert!(
+        !text.contains("estimate (fleet-route unavailable)"),
+        "{text}"
+    );
+    assert!(text.contains("agy claude-opus-5-5-medium"), "{text}");
+    assert!(
+        text.contains("balanced: claude-code sonnet is 74% used (soft limit 60%); agy claude-opus-5-5-medium is 58% used"),
+        "{text}"
+    );
+    assert!(
+        text.contains("warning: toktop: weekly quota 74% used, resets 2026-12-14T19:59:00Z"),
+        "{text}"
+    );
+    assert!(
+        text.contains("skipped agy gemini-4-neon-medium: gemini pool exhausted"),
+        "{text}"
+    );
+    assert!(
+        text.contains("scout") && text.contains("no eligible model"),
+        "{text}"
+    );
+    let logged = fs::read_to_string(&env_log).unwrap();
+    assert!(logged.contains("FLEET_ROUTE_TOKTOP=offline"), "{logged}");
+}
+
+#[test]
+fn cli_route_falls_back_with_estimate_label_when_fleet_route_fails_or_missing() {
+    let home = tempfile::tempdir().unwrap();
+    let (_roots, _paths) = setup_models(home.path());
+
+    let failing = home.path().join("broken-fleet-route");
+    write_executable(&failing, "#!/bin/sh\necho boom >&2\nexit 1\n");
+    let failed_json = parse_stdout(&run_cli_with_env(
+        home.path(),
+        &["route", "--json"],
+        None,
+        Some(&failing),
+        &[],
+    ));
+    assert_eq!(failed_json["source"], "estimate");
+    assert!(
+        failed_json["note"]
+            .as_str()
+            .unwrap()
+            .contains("estimate (fleet-route unavailable)"),
+        "{failed_json}"
+    );
+    assert_eq!(
+        find_role(&failed_json, "plan")["model"],
+        "gemini-4-neon-high"
+    );
+
+    let bad_json_bin = home.path().join("garbage-fleet-route");
+    write_executable(&bad_json_bin, "#!/bin/sh\necho '{not-json'\n");
+    let bad_text_out = run_cli_with_env(home.path(), &["route"], None, Some(&bad_json_bin), &[]);
+    assert!(bad_text_out.status.success());
+    let bad_text = String::from_utf8(bad_text_out.stdout).unwrap();
+    assert!(
+        bad_text.contains("estimate (fleet-route unavailable)"),
+        "{bad_text}"
+    );
+    assert!(bad_text.contains("gemini-4-neon-high"), "{bad_text}");
+
+    let empty_bin = home.path().join("empty-bin");
+    fs::create_dir_all(&empty_bin).unwrap();
+    let missing_json = parse_stdout(&run_cli_with_env(
+        home.path(),
+        &["route", "--json"],
+        None,
+        None,
+        &[("PATH", empty_bin.to_str().unwrap())],
+    ));
+    assert_eq!(missing_json["source"], "estimate");
+    assert!(missing_json["note"]
+        .as_str()
+        .unwrap()
+        .contains("estimate (fleet-route unavailable)"));
+}
+
+#[test]
+fn binary_discovery_respects_env_then_path_then_aiglobal() {
+    use std::ffi::OsString;
+    use toktop::fleet::resolve_fleet_route_binary;
+
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let path_dir = home.path().join("bin");
+    let path_bin = path_dir.join("fleet-route");
+    let aiglobal_bin = home.path().join(".aiglobal/bin/fleet-route");
+
+    assert_eq!(
+        resolve_fleet_route_binary(&roots, None, Some(OsString::from(&path_dir))),
+        None
+    );
+
+    write_executable(&aiglobal_bin, "#!/bin/sh\n");
+    assert_eq!(
+        resolve_fleet_route_binary(&roots, None, Some(OsString::from(&path_dir))),
+        Some(aiglobal_bin.to_string_lossy().into_owned())
+    );
+
+    write_executable(&path_bin, "#!/bin/sh\n");
+    assert_eq!(
+        resolve_fleet_route_binary(&roots, None, Some(OsString::from(&path_dir))),
+        Some(path_bin.to_string_lossy().into_owned())
+    );
+
+    assert_eq!(
+        resolve_fleet_route_binary(
+            &roots,
+            Some(OsString::from("/custom/fleet-route")),
+            Some(OsString::from(&path_dir)),
+        ),
+        Some("/custom/fleet-route".to_owned())
     );
 }

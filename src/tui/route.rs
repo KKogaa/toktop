@@ -94,6 +94,14 @@ pub fn render(frame: &mut Frame, area: Rect, preview: &RoutePreview, window: Win
     render_state(frame, area, preview, window, &RouteState::default());
 }
 
+pub fn render_pending(frame: &mut Frame, area: Rect, window: Window) {
+    let inner = chrome::frame(frame, area, "route", window, LIST_KEYS);
+    frame.render_widget(
+        Paragraph::new("loading fleet-route pick...").style(theme::style(Tone::Muted)),
+        inner,
+    );
+}
+
 /// Draw the route list, or the selected role's chain when `state.open`.
 pub fn render_state(
     frame: &mut Frame,
@@ -106,9 +114,11 @@ pub fn render_state(
     let selected = state.selected.min(preview.roles.len().saturating_sub(1));
     let open_role = state.open.then(|| preview.roles.get(selected)).flatten();
 
-    let title = match open_role {
-        Some(role) => format!("route: {}", role.role),
-        None => "route".to_owned(),
+    let title = match (open_role, preview.source.is_estimate()) {
+        (Some(role), true) => format!("route: {} · estimate", role.role),
+        (Some(role), false) => format!("route: {}", role.role),
+        (None, true) => "route · estimate".to_owned(),
+        (None, false) => "route".to_owned(),
     };
     let keys = if open_role.is_some() {
         DETAIL_KEYS
@@ -118,12 +128,7 @@ pub fn render_state(
     let inner = chrome::frame(frame, area, &title, window, keys);
 
     let width = usize::from(inner.width.max(1));
-    let notices: Vec<Line> = preview
-        .notices
-        .iter()
-        .flat_map(|n| wrap(n, width))
-        .map(|l| Line::from(l).style(theme::style(Tone::Warn)))
-        .collect();
+    let notices = notice_lines(preview, width);
     let notice_height = notices.len().min(usize::from(inner.height)) as u16;
     let [body, notice_area] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(notice_height)]).areas(inner);
@@ -142,12 +147,32 @@ pub fn render_state(
             body,
         );
     } else {
-        frame.render_widget(Paragraph::new(list_lines(preview, selected, width)), body);
+        let (lines, selected_end) = list_lines(preview, selected, width);
+        let height = usize::from(body.height);
+        let offset = selected_end
+            .map_or(0, |end| (end + 1).saturating_sub(height))
+            .min(lines.len().saturating_sub(height));
+        let visible: Vec<Line> = lines.into_iter().skip(offset).take(height).collect();
+        frame.render_widget(Paragraph::new(visible), body);
     }
 }
 
-/// One entry per role: pick in full, then `+N more` for the fallbacks.
-fn list_lines(preview: &RoutePreview, selected: usize, width: usize) -> Vec<Line<'static>> {
+fn notice_lines(preview: &RoutePreview, width: usize) -> Vec<Line<'static>> {
+    preview
+        .source
+        .estimate_notice()
+        .into_iter()
+        .chain(preview.notices.iter().cloned())
+        .flat_map(|n| wrap(&n, width))
+        .map(|l| Line::from(l).style(theme::style(Tone::Warn)))
+        .collect()
+}
+
+fn list_lines(
+    preview: &RoutePreview,
+    selected: usize,
+    width: usize,
+) -> (Vec<Line<'static>>, Option<usize>) {
     let role_width = preview
         .roles
         .iter()
@@ -155,12 +180,15 @@ fn list_lines(preview: &RoutePreview, selected: usize, width: usize) -> Vec<Line
         .max()
         .unwrap_or(0)
         .min(MAX_ROLE_WIDTH);
-    preview
-        .roles
-        .iter()
-        .enumerate()
-        .flat_map(|(i, role)| role_lines(role, i == selected, role_width, width))
-        .collect()
+    let mut lines = Vec::new();
+    let mut selected_end = None;
+    for (i, role) in preview.roles.iter().enumerate() {
+        lines.extend(role_lines(role, i == selected, role_width, width));
+        if i == selected && !lines.is_empty() {
+            selected_end = Some(lines.len() - 1);
+        }
+    }
+    (lines, selected_end)
 }
 
 fn role_lines(
@@ -230,7 +258,42 @@ fn role_lines(
             Span::styled(more, muted),
         ]));
     }
+    lines.extend(role_annotations(route, indent, avail));
     lines
+}
+
+fn role_annotations(route: &RoleRoute, indent: usize, avail: usize) -> Vec<Line<'static>> {
+    let prefix = " ".repeat(indent);
+    let mut lines = Vec::new();
+    if let Some(balanced) = &route.balanced {
+        lines.extend(indented_wrapped_lines(
+            &format!("balanced: {}", balanced.reason),
+            &prefix,
+            avail,
+            theme::style(Tone::Muted),
+        ));
+    }
+    for warning in &route.warnings {
+        lines.extend(indented_wrapped_lines(
+            &format!("{} {warning}", Tone::Warn.symbol()),
+            &prefix,
+            avail,
+            theme::style(Tone::Warn),
+        ));
+    }
+    lines
+}
+
+fn indented_wrapped_lines(
+    text: &str,
+    prefix: &str,
+    avail: usize,
+    style: Style,
+) -> Vec<Line<'static>> {
+    wrap(text, avail)
+        .into_iter()
+        .map(|l| Line::from(vec![Span::raw(prefix.to_owned()), Span::styled(l, style)]))
+        .collect()
 }
 
 /// The role, who uses it, and every candidate in priority order with its state.
@@ -247,6 +310,14 @@ fn detail_lines(route: &RoleRoute, width: usize) -> Vec<Line<'static>> {
                 .map(|l| Line::from(Span::styled(l, muted))),
         );
     }
+    if let Some(balanced) = &route.balanced {
+        lines.extend(
+            wrap(&format!("balanced: {}", balanced.reason), width)
+                .into_iter()
+                .map(|l| Line::from(Span::styled(l, theme::style(Tone::Warn)))),
+        );
+    }
+    lines.extend(detail_warning_lines(&route.warnings, width));
     lines.push(Line::raw(""));
     if route.candidates.is_empty() {
         lines.push(Line::from(Span::styled("no candidates", muted)));
@@ -255,6 +326,14 @@ fn detail_lines(route: &RoleRoute, width: usize) -> Vec<Line<'static>> {
         lines.extend(candidate_lines(cand, width));
     }
     lines
+}
+
+fn detail_warning_lines(warnings: &[String], width: usize) -> Vec<Line<'static>> {
+    warnings
+        .iter()
+        .flat_map(|w| wrap(&format!("{} {w}", Tone::Warn.symbol()), width))
+        .map(|l| Line::from(Span::styled(l, theme::style(Tone::Warn))))
+        .collect()
 }
 
 fn candidate_lines(cand: &RouteCandidate, width: usize) -> Vec<Line<'static>> {
@@ -351,6 +430,8 @@ mod tests {
             role: "plan".to_owned(),
             agents: vec!["tech-lead".to_owned()],
             candidates,
+            balanced: None,
+            warnings: Vec::new(),
         }
     }
 

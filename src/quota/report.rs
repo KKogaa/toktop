@@ -21,6 +21,9 @@ pub struct QuotaRow {
     pub resets_at: Option<String>,
     /// RFC3339, UTC.
     pub fetched_at: Option<String>,
+    pub window_seconds: Option<u64>,
+    pub elapsed_pct: Option<f64>,
+    pub pace: Option<f64>,
     pub disabled: bool,
     pub stale: bool,
     pub error: Option<String>,
@@ -41,21 +44,31 @@ fn rfc3339(ms: Option<i64>) -> Option<String> {
 
 impl QuotaReport {
     pub fn new(snapshots: &[QuotaSnapshot], offline: bool) -> Self {
+        Self::at(snapshots, offline, crate::usage::now_ms())
+    }
+
+    pub fn at(snapshots: &[QuotaSnapshot], offline: bool, now_ms: i64) -> Self {
         let quotas = snapshots
             .iter()
             .flat_map(|snap| {
-                snap.windows.iter().map(|w| QuotaRow {
-                    harness: snap.harness,
-                    group: snap.group.clone(),
-                    window: w.window,
-                    used_pct: w.used_pct,
-                    left_pct: w.left_pct(),
-                    resets_at: rfc3339(w.resets_at_ms),
-                    fetched_at: rfc3339(snap.fetched_at_ms),
-                    disabled: w.disabled,
-                    stale: snap.stale,
-                    error: snap.error.clone(),
-                    source: snap.source.clone(),
+                snap.windows.iter().map(|w| {
+                    let timing = w.pace_at(now_ms);
+                    QuotaRow {
+                        harness: snap.harness,
+                        group: snap.group.clone(),
+                        window: w.window,
+                        used_pct: w.used_pct,
+                        left_pct: w.left_pct(),
+                        resets_at: rfc3339(w.resets_at_ms),
+                        fetched_at: rfc3339(snap.fetched_at_ms),
+                        window_seconds: timing.window_seconds,
+                        elapsed_pct: timing.elapsed_pct,
+                        pace: timing.pace,
+                        disabled: w.disabled,
+                        stale: snap.stale,
+                        error: snap.error.clone(),
+                        source: snap.source.clone(),
+                    }
                 })
             })
             .collect();
@@ -115,6 +128,20 @@ fn rate_limit_state(w: &super::WindowQuota, now_ms: i64) -> String {
     }
 }
 
+fn format_pace_note(w: &super::WindowQuota, now_ms: i64) -> String {
+    if w.disabled || w.used_pct.is_none() || !w.resets_at_ms.is_some_and(|t| t > now_ms) {
+        return String::new();
+    }
+    let timing = w.pace_at(now_ms);
+    match (timing.elapsed_pct, timing.pace) {
+        (Some(elapsed), Some(pace)) => {
+            format!(" · {elapsed:.0}% of window gone, pace {pace:.2}")
+        }
+        (Some(elapsed), None) => format!(" · {elapsed:.0}% of window gone"),
+        _ => String::new(),
+    }
+}
+
 /// Text table: one block per harness and group, one line per window, times in local time.
 pub fn write_table(
     out: &mut impl Write,
@@ -156,9 +183,10 @@ pub fn write_table(
                 };
                 format!("  resets {} ({when})", clock(t, now_ms))
             });
+            let pace_note = format_pace_note(w, now_ms);
             writeln!(
                 out,
-                "  {:<7}{:>5} used {:>5} left{resets}{state}",
+                "  {:<7}{:>5} used {:>5} left{resets}{pace_note}{state}",
                 w.window.label(),
                 pct(w.used_pct),
                 pct(w.left_pct()),
