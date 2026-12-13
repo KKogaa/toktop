@@ -129,6 +129,37 @@ set -g status-interval 30
 set -g status-right '#(toktop status)'
 ```
 
+## Use as a library
+
+Other Rust crates can read the same quota and cost data through `toktop::api`, with no
+clap, ratatui or crossterm (the `cli` and `tui` features are on by default; turn them off):
+
+```toml
+[dependencies]
+toktop = { git = "https://github.com/KKogaa/toktop", default-features = false }
+```
+
+```rust
+use toktop::api::{self, QuotaConfig, Roots, Window};
+
+let roots = Roots::from_env()?;
+let now = api::now_ms();
+// Never spawns; call api::quota_refresh off the UI thread to fetch what is due.
+for snap in api::quota_cached(&roots, QuotaConfig::default(), now) {
+    for w in &snap.windows {
+        let pace = w.pace_at(now);
+        println!("{:?}/{} {}: {:?}% used, resets {:?}, pace {:?}, stale {}",
+            snap.harness, snap.group, w.window.label(), w.used_pct, w.resets_at_ms, pace.pace, snap.stale);
+    }
+}
+let (cost, _pricing_warning) = api::cost(&roots, Some(Window::D7), &[], now);
+println!("{} cost rows", cost.entries.len());
+```
+
+`quota_report` and `cost` return the same documents as `toktop quota --json` and
+`toktop cost --json`; the types follow `JSON_SCHEMA_VERSION`. The API is data only: no
+ratatui widgets, so a dependent can use any ratatui version.
+
 ## Status
 Early: `summary` counts Claude Code, agy and OpenCode tokens per harness and model, and totals
 them per time window (5h, 24h, 7d, 30d, all). The text report adds an estimated USD cost from

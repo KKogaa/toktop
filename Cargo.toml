@@ -7,12 +7,22 @@ description = "TUI/CLI dashboard for Claude Code, Antigravity and OpenCode token
 license = "MIT"
 publish = false
 
+[features]
+default = ["cli"]
+cli = ["tui", "dep:clap"]
+tui = ["dep:ratatui", "dep:crossterm"]
+
+[[bin]]
+name = "toktop"
+path = "src/main.rs"
+required-features = ["cli"]
+
 [dependencies]
 anyhow = "1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
-clap = { version = "=4.5.22", features = ["derive"] }
-crossterm = "0.28"
-ratatui = "0.29"
+clap = { version = "=4.5.22", features = ["derive"], optional = true }
+crossterm = { version = "0.28", optional = true }
+ratatui = { version = "0.29", optional = true }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

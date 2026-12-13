@@ -16,14 +16,27 @@ Backlog: GitHub Project **toktop** (owner `KKogaa`), issues in `KKogaa/toktop`.
 | Lint | `cargo clippy --all-targets --locked -- -D warnings` |
 | Test | `cargo test --locked` |
 | Build | `cargo build --release --locked` |
+| Library only | `cargo build --lib --no-default-features --locked` / `cargo test --no-default-features --test library_api --locked` |
 | Install locally | `cargo install --path . --locked` (binary in `~/.cargo/bin/toktop`) |
 
 There is no deploy: it's a local binary. CI (`.github/workflows/ci.yml`, job `ci`) runs fmt,
-clippy, test and release build on every PR and on pushes to `main`.
+clippy, test, the no-default-features library build and test (plus a `cargo tree` check that
+clap/ratatui/crossterm stay out) and release build on every PR and on pushes to `main`.
+
+## Use as a library
+`src/api.rs` (`toktop::api`) is the stable, data-only surface for other crates (workmux):
+`quota_cached` (never spawns), `quota_refresh` (may spawn under ADR 0004 rules), `quota_report`
+and `cost` (the `quota --json` / `cost --json` documents). Features: `default = ["cli"]`,
+`cli = ["tui", clap]`, `tui = [ratatui, crossterm]`; the binary needs `cli`. Code outside
+`cli.rs`/`tui/` must not use clap, ratatui or crossterm, and `api` must not expose them. The CLI
+calls `api` for `quota`, `status` and `cost`. Dependent crates:
+`toktop = { git = "https://github.com/KKogaa/toktop", default-features = false }`; see the README
+for an example.
 
 ## Project structure
 - `src/main.rs` — thin binary: parse args, call `cli::run`.
 - `src/lib.rs` — library root; shared by the binary and `tests/`.
+- `src/api.rs` — stable library API (see "Use as a library"); `tests/library_api.rs` covers it with `--no-default-features`.
 - `src/cli.rs` — clap commands and text/JSON report output.
 - `src/cost.rs` — `toktop cost` per-cwd usage/cost report (canonicalized cwd, subfolder prefix filter, harness/model/subagent grouping, JSON and human table).
 - `src/tui/` — ratatui dashboard, one file per view (`home.rs` quota cockpit = default view, fed by `App.quota` from the `Refresher`; `overview.rs` shared token/empty-state helpers, `projects.rs`, `sessions.rs` (newest first across a repo's worktrees, details line for the selected row), `headroom.rs` (quota gauges from `App::quota` next to fleet-route state, mismatch flags, output-token meter only where fleet-models.json sets a limit), `route.rs` role list with `+N more`, Enter opens the full chain with skip reasons, `ao.rs` Agent Orchestrator sessions list with Enter drill-down into full session details)
