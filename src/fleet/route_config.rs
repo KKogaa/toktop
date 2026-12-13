@@ -114,6 +114,19 @@ mod tests {
     }
 
     #[test]
+    fn cache_and_opencode_sections_do_not_break_route_timing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[cache]\nsave_interval_seconds = 5\n[opencode]\nlimit_lookback_days = 1\n",
+        )
+        .unwrap();
+        let settings = RouteSettings::load_from_path(&path).unwrap();
+        assert_eq!(settings.timeout, Duration::from_secs(15));
+    }
+
+    #[test]
     fn invalid_route_timing_is_reported() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
