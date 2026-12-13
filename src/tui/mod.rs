@@ -251,7 +251,6 @@ pub struct App {
     pub ao_store: crate::ao::AoStore,
     /// Selection and open detail state for the `ao` sessions view.
     pub ao: ao::AoState,
-    /// Cached route preview from the background `fleet-route` refresher.
     pub route_preview: Option<RoutePreview>,
 }
 

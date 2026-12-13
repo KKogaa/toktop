@@ -160,7 +160,6 @@ fn notice_lines(preview: &RoutePreview, width: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// One entry per role: pick in full, then `+N more` for the fallbacks, plus any balanced reason or warnings.
 fn list_lines(
     preview: &RoutePreview,
     selected: usize,

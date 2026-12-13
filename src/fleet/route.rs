@@ -109,7 +109,6 @@ impl RoleRoute {
             .find(|c| matches!(c.status, CandidateStatus::Picked))
     }
 
-    /// Candidates before the picked one that were skipped (or all skipped candidates if none was picked).
     pub fn skipped_before_pick(&self) -> impl Iterator<Item = &RouteCandidate> {
         let stop = self
             .candidates
@@ -121,7 +120,6 @@ impl RoleRoute {
             .filter(|c| matches!(c.status, CandidateStatus::Skipped { .. }))
     }
 
-    /// Eligible candidates bypassed by balancing plus candidates after the picked one in priority order.
     pub fn fallback_chain(&self) -> impl Iterator<Item = &RouteCandidate> {
         let pick_pos = self
             .candidates
@@ -561,7 +559,6 @@ fn take_matching_skipped(
     Some(skipped.remove(pos))
 }
 
-/// Evaluate every role in `models` against `state` and optional 5h/7d output usage at `now_ms`.
 pub fn preview_routes(
     models: &FleetModels,
     state: &RouteState,

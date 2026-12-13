@@ -271,7 +271,6 @@ pub fn route_at(roots: &Roots, now_ms: i64) -> RouteReport {
     )
 }
 
-/// Build the offline route preview report as of `now_ms` using explicit fleet-route paths.
 pub fn route_with_fleet(roots: &Roots, now_ms: i64, fleet_paths: &FleetPaths) -> RouteReport {
     let collected = sources::collect(roots);
     let preview = RoutePreview::load(fleet_paths, Some(&collected), now_ms);

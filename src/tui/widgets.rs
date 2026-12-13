@@ -14,13 +14,11 @@ const RESETS_WIDTH: usize = 13;
 /// `as of 12:30`.
 const AS_OF_WIDTH: usize = 11;
 
-/// One gauge row: `● label  ██████░░░░  62% left  pace 0.68  resets 2h13m  as of 12:30`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GaugeRow<'a> {
     pub label: &'a str,
     /// Share still available, 0 to 100; `None` when unknown.
     pub percent_left: Option<f64>,
-    /// Burn pace (`used_pct / elapsed_pct`), `None` when unknown or `< 1%` elapsed.
     pub pace: Option<f64>,
     /// Time until the window resets, already formatted (`2h13m`).
     pub resets_in: Option<&'a str>,
@@ -50,7 +48,6 @@ fn truncate(text: &str, width: usize) -> String {
 
 /// Render `row` into at most `width` columns. `label_width` columns are reserved for the
 /// label so rows in a list line up. When space runs out the as-of note goes first, then
-/// pace, then the reset time, then the bar shrinks; the symbol, label and percentage stay.
 pub fn gauge_line(row: &GaugeRow, width: usize, label_width: usize) -> Line<'static> {
     let tone_style = theme::style(row.tone);
     let muted = theme::style(Tone::Muted);
