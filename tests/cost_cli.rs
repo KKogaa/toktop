@@ -644,7 +644,7 @@ fn fallbacks_without_session_table_summaries_db_or_valid_meta_json() {
     fs::write(
         claude_sub.join("agent-bad.jsonl"),
         format!(
-            "{}\n",
+            "{}\n{}\n",
             claude_line(
                 "bad-meta",
                 "claude-sonnet-5-5",
@@ -653,6 +653,15 @@ fn fallbacks_without_session_table_summaries_db_or_valid_meta_json() {
                 "2026-12-12T10:00:00Z",
                 100,
                 50,
+            ),
+            claude_line(
+                "relative-cwd",
+                "claude-sonnet-5-5",
+                "s-rel",
+                Some("relative/dir"),
+                "2026-12-12T10:01:00Z",
+                999,
+                999,
             )
         ),
     )
@@ -705,6 +714,13 @@ fn fallbacks_without_session_table_summaries_db_or_valid_meta_json() {
     let roots = Roots {
         home: home.path().to_path_buf(),
     };
+    let unfiltered = cost_at(&roots, Some(Window::D30), &[], &Prices::builtin(), now);
+    assert_eq!(unfiltered.entries.len(), 3);
+    assert!(unfiltered
+        .entries
+        .iter()
+        .all(|e| e.cwd == "/workspace/fallback"));
+
     let report = cost_at(
         &roots,
         Some(Window::D30),

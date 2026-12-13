@@ -76,7 +76,11 @@ pub fn build_report(
         .filter(|event| event_in_window(event, window, now_ms));
 
     for event in events {
-        let Some(raw_cwd) = event.cwd.as_deref().filter(|c| !c.is_empty()) else {
+        let Some(raw_cwd) = event
+            .cwd
+            .as_deref()
+            .filter(|c| !c.is_empty() && Path::new(c).is_absolute())
+        else {
             continue;
         };
         let resolved = canonical_cache
