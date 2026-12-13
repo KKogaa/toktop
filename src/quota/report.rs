@@ -28,6 +28,14 @@ pub struct QuotaRow {
     pub stale: bool,
     pub error: Option<String>,
     pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entitlement: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overage_permitted: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -51,7 +59,7 @@ impl QuotaReport {
         let quotas = snapshots
             .iter()
             .flat_map(|snap| {
-                snap.windows.iter().map(|w| {
+                snap.windows.iter().map(|w| QuotaRow {
                     let timing = w.pace_at(now_ms);
                     QuotaRow {
                         harness: snap.harness,
@@ -68,6 +76,10 @@ impl QuotaReport {
                         stale: snap.stale,
                         error: snap.error.clone(),
                         source: snap.source.clone(),
+                        plan: snap.plan.clone(),
+                        entitlement: w.entitlement,
+                        remaining: w.remaining,
+                        overage_permitted: w.overage_permitted,
                     }
                 })
             })
@@ -85,6 +97,7 @@ fn harness_label(harness: Harness) -> &'static str {
         Harness::ClaudeCode => "Claude Code",
         Harness::Agy => "agy",
         Harness::Opencode => "OpenCode",
+        Harness::Copilot => "GitHub Copilot",
     }
 }
 
@@ -154,12 +167,14 @@ pub fn write_table(
             |t| format!("as of {} ({} ago)", clock(t, now_ms), span(now_ms - t)),
         );
         let stale = if snap.stale { "  STALE" } else { "" };
-        writeln!(
-            out,
-            "{} ({})  {as_of}{stale}",
-            harness_label(snap.harness),
-            snap.group
-        )?;
+        let header = match &snap.plan {
+            Some(plan) => format!("{} ({plan})  {}", harness_label(snap.harness), snap.group),
+            None => format!("{} ({})", harness_label(snap.harness), snap.group),
+        };
+        writeln!(out, "{header}  {as_of}{stale}")?;
+        if snap.windows.is_empty() && snap.error.is_none() {
+            writeln!(out, "  unlimited")?;
+        }
         for w in &snap.windows {
             if snap.source == super::opencode::SOURCE {
                 writeln!(
@@ -170,6 +185,10 @@ pub fn write_table(
                 )?;
                 continue;
             }
+            let counts = match (w.remaining, w.entitlement) {
+                (Some(rem), Some(ent)) => format!(" ({rem}/{ent})"),
+                _ => String::new(),
+            };
             let state = match (w.disabled, w.used_pct, w.resets_at_ms) {
                 (true, _, _) => "  disabled",
                 (false, Some(_), None) => "  no reset time",
@@ -186,7 +205,7 @@ pub fn write_table(
             let pace_note = format_pace_note(w, now_ms);
             writeln!(
                 out,
-                "  {:<7}{:>5} used {:>5} left{resets}{pace_note}{state}",
+                "  {:<7}{:>5} used {:>5} left{counts}{resets}{pace_note}{state}",
                 w.window.label(),
                 pct(w.used_pct),
                 pct(w.left_pct()),

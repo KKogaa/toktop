@@ -1,0 +1,30 @@
+{
+  "copilot_plan": "business",
+  "access_type_sku": "copilot_for_business_seat_quota",
+  "quota_reset_date": "2027-01-01",
+  "quota_reset_date_utc": "2027-01-01T00:00:00.000Z",
+  "token": "SECRET-SENTINEL",
+  "quota_snapshots": {
+    "chat": {
+      "entitlement": 0,
+      "remaining": 0,
+      "percent_remaining": 100.0,
+      "unlimited": true,
+      "overage_permitted": false
+    },
+    "completions": {
+      "entitlement": 0,
+      "remaining": 0,
+      "percent_remaining": 100.0,
+      "unlimited": true,
+      "overage_permitted": false
+    },
+    "premium_interactions": {
+      "entitlement": 3000,
+      "remaining": 2561,
+      "percent_remaining": 85.3,
+      "unlimited": false,
+      "overage_permitted": true
+    }
+  }
+}

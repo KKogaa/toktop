@@ -60,6 +60,7 @@ fn collect_harness_isolated(
             scratch.opencode_dbs = usage_cache.opencode_dbs.clone();
             scratch.opencode_legacy_files = usage_cache.opencode_legacy_files.clone();
         }
+        Harness::Copilot => scratch.copilot_dbs = usage_cache.copilot_dbs.clone(),
     }
 
     let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -88,6 +89,7 @@ fn collect_harness_isolated(
                         usage_cache.opencode_dbs = updated.opencode_dbs;
                         usage_cache.opencode_legacy_files = updated.opencode_legacy_files;
                     }
+                    Harness::Copilot => usage_cache.copilot_dbs = updated.copilot_dbs,
                 }
                 usage_cache.mark_dirty();
             }

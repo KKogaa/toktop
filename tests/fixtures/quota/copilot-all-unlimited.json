@@ -1,0 +1,20 @@
+{
+  "copilot_plan": "enterprise",
+  "quota_reset_date": "2027-01-01",
+  "quota_snapshots": {
+    "chat": {
+      "entitlement": 0,
+      "remaining": 0,
+      "percent_remaining": 100.0,
+      "unlimited": true,
+      "overage_permitted": false
+    },
+    "completions": {
+      "entitlement": 0,
+      "remaining": 0,
+      "percent_remaining": 100.0,
+      "unlimited": true,
+      "overage_permitted": false
+    }
+  }
+}

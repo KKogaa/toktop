@@ -130,6 +130,7 @@ fn hr_window(window: QuotaWindow, left: Option<f64>, resets_in_min: i64) -> Wind
         used_pct: left.map(|l| 100.0 - l),
         resets_at_ms: Some(now() + resets_in_min * 60_000),
         disabled: false,
+        ..WindowQuota::unknown(window)
     }
 }
 
@@ -148,6 +149,7 @@ fn hr_snapshot(
         source: "synthetic".to_owned(),
         stale,
         error: stale.then(|| "claude exited with 1".to_owned()),
+        plan: None,
     }
 }
 
@@ -352,6 +354,7 @@ fn window_quota(window: QuotaWindow, used: Option<f64>, resets_in_ms: Option<i64
         used_pct: used,
         resets_at_ms: resets_in_ms.map(|d| now() + d),
         disabled: false,
+        ..WindowQuota::unknown(window)
     }
 }
 
@@ -369,6 +372,7 @@ fn snapshot(
         source: "fixture".to_owned(),
         stale: false,
         error: None,
+        plan: None,
     }
 }
 

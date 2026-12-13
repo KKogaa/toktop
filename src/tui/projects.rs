@@ -444,6 +444,7 @@ pub fn harness_tag(harness: Harness) -> &'static str {
         Harness::ClaudeCode => "cc",
         Harness::Agy => "agy",
         Harness::Opencode => "oc",
+        Harness::Copilot => "cp",
     }
 }
 

@@ -6,6 +6,7 @@
 
 pub mod agy;
 pub mod claude;
+pub mod copilot;
 pub mod opencode;
 mod report;
 pub mod runner;
@@ -36,6 +37,7 @@ pub const STALE_AFTER_INTERVALS: u32 = 3;
 pub enum QuotaWindow {
     FiveHour,
     Weekly,
+    Monthly,
 }
 
 impl QuotaWindow {
@@ -43,6 +45,7 @@ impl QuotaWindow {
         match self {
             QuotaWindow::FiveHour => "5h",
             QuotaWindow::Weekly => "weekly",
+            QuotaWindow::Monthly => "monthly",
         }
     }
 
@@ -90,6 +93,12 @@ pub struct WindowQuota {
     pub used_pct: Option<f64>,
     pub resets_at_ms: Option<i64>,
     pub disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entitlement: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overage_permitted: Option<bool>,
 }
 
 impl WindowQuota {
@@ -99,6 +108,9 @@ impl WindowQuota {
             used_pct: None,
             resets_at_ms: None,
             disabled: false,
+            entitlement: None,
+            remaining: None,
+            overage_permitted: None,
         }
     }
 
@@ -126,6 +138,8 @@ pub struct QuotaSnapshot {
     pub source: String,
     pub stale: bool,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
 }
 
 impl QuotaSnapshot {
@@ -142,6 +156,7 @@ impl QuotaSnapshot {
             source: source.to_owned(),
             stale: false,
             error: None,
+            plan: None,
         }
     }
 }
@@ -214,6 +229,7 @@ impl QuotaEngine {
 
     /// Every provider toktop ships, spawning the real CLIs.
     pub fn with_default_providers(roots: Roots, config: QuotaConfig) -> Self {
+        let copilot = copilot::CopilotQuota::from_roots(&roots);
         Self::new(
             roots,
             config,
@@ -221,6 +237,7 @@ impl QuotaEngine {
                 Box::new(claude::ClaudeQuota::default()),
                 Box::new(agy::AgyQuota::default()),
                 Box::new(opencode::OpencodeQuota::default()),
+                Box::new(copilot),
             ],
             Arc::new(SystemRunner),
         )

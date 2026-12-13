@@ -213,6 +213,7 @@ mod tests {
             source: "t".to_owned(),
             stale: false,
             error: None,
+            plan: None,
         }
     }
 

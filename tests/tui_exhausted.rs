@@ -35,11 +35,13 @@ fn snap(harness: Harness, group: &str, used: f64) -> QuotaSnapshot {
             used_pct: Some(used),
             resets_at_ms: Some(now() + 41 * 60_000),
             disabled: false,
+            ..WindowQuota::unknown(QuotaWindow::FiveHour)
         }],
         fetched_at_ms: Some(now() - 60_000),
         source: "fixture".to_owned(),
         stale: false,
         error: None,
+        plan: None,
     }
 }
 

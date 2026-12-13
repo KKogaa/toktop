@@ -74,6 +74,7 @@ fn window_from_block(window: QuotaWindow, block: Option<&Block>) -> Option<Windo
             .map(|p| p.clamp(0.0, 100.0)),
         resets_at_ms: block.resets_at.as_deref().and_then(parse_timestamp_ms),
         disabled: block.locked_reason.as_ref().is_some_and(|v| !v.is_null()),
+        ..WindowQuota::unknown(window)
     })
 }
 
@@ -87,6 +88,7 @@ fn window_from_limit(window: QuotaWindow, limits: &[Limit], kind: &str) -> Optio
             .map(|p| p.clamp(0.0, 100.0)),
         resets_at_ms: limit.resets_at.as_deref().and_then(parse_timestamp_ms),
         disabled: false,
+        ..WindowQuota::unknown(window)
     })
 }
 
@@ -116,6 +118,7 @@ pub fn parse_claude_json(text: &str) -> Result<Option<QuotaSnapshot>, String> {
         source: SOURCE.to_owned(),
         stale: false,
         error: None,
+        plan: None,
     }))
 }
 

@@ -88,6 +88,7 @@ fn window_from_bucket(window: QuotaWindow, bucket: &Bucket) -> WindowQuota {
         used_pct,
         resets_at_ms,
         disabled,
+        ..WindowQuota::unknown(window)
     }
 }
 
@@ -121,6 +122,7 @@ pub fn parse_quota_json(text: &str, fetched_at_ms: i64) -> Result<Vec<QuotaSnaps
                 source: SOURCE.to_owned(),
                 stale: false,
                 error: None,
+                plan: None,
             })
         })
         .collect())

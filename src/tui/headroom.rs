@@ -341,7 +341,7 @@ fn quota_lines(
     now_ms: i64,
 ) {
     let label_of = |snap: &QuotaSnapshot, w: &WindowQuota| {
-        if snap.group == "all" {
+        if snap.group == "all" || snap.group == crate::quota::copilot::GROUP {
             w.window.label().to_owned()
         } else {
             let name = snap.group.split_whitespace().next().unwrap_or(&snap.group);
@@ -449,6 +449,7 @@ fn snap_for<'a>(
         .and_then(|h| h.pool_of(&model.model));
     pool.and_then(|p| snaps.iter().find(|s| group_is_pool(&s.group, p)))
         .or_else(|| snaps.iter().find(|s| s.group == "all"))
+        .or_else(|| (pool.is_none() && snaps.len() == 1).then(|| &snaps[0]))
         .copied()
 }
 
