@@ -19,8 +19,8 @@ use crate::models::{
 };
 use crate::pricing::{config_path, CostEstimate, Prices};
 use crate::quota::{
-    write_table as write_quota_table, CommandRunner, QuotaConfig, QuotaEngine, QuotaReport,
-    Refresher, SystemRunner,
+    write_table as write_quota_table, CommandRunner, QuotaConfig, QuotaEngine, Refresher,
+    SystemRunner,
 };
 use crate::sources::{self, Harness, ModelUsage, Roots, SourceStatus, Status};
 use crate::usage::{
@@ -413,14 +413,13 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             )
         }
         Some(Command::Quota { json }) => {
-            let engine = QuotaEngine::with_default_providers(roots, quota_config);
             let now = now_ms();
-            let snapshots = engine.refresh(now);
+            let snapshots = crate::api::quota_refresh(&roots, quota_config, now);
             let mut out = std::io::stdout().lock();
             if json {
                 serde_json::to_writer_pretty(
                     &mut out,
-                    &QuotaReport::at(&snapshots, cli.offline, now),
+                    &crate::api::quota_report(&snapshots, cli.offline, now),
                 )?;
                 writeln!(out)?;
             } else {
@@ -431,8 +430,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Some(Command::Status) => {
             let now = now_ms();
             let (prices, _) = Prices::load_or_builtin(&config_path(&roots));
-            let snapshots =
-                QuotaEngine::with_default_providers(roots.clone(), quota_config).snapshots(now);
+            let snapshots = crate::api::quota_cached(&roots, quota_config, now);
             let cost: f64 = sources::collect(&roots)
                 .iter()
                 .flat_map(|src| {
@@ -603,11 +601,10 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Some(Command::Cost { json, window, cwds }) => {
-            let (prices, notice) = Prices::load_or_builtin(&config_path(&roots));
+            let (report, notice) = crate::api::cost(&roots, window, &cwds, now_ms());
             if let Some(notice) = notice {
                 eprintln!("warning: {notice}");
             }
-            let report = crate::cost::cost_at(&roots, window, &cwds, &prices, now_ms());
             let mut out = std::io::stdout().lock();
             if json {
                 serde_json::to_writer_pretty(&mut out, &report)?;

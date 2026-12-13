@@ -92,7 +92,10 @@ fn text_output_shows_pct_reset_and_as_of_in_local_time() {
     assert!(text.contains("Claude Code (all)"), "{text}");
     assert!(text.contains("as of Tue 01 Dec 12:00"), "{text}");
     assert!(text.contains("STALE"), "{text}");
-    let five = text.lines().find(|l| l.contains("5h")).unwrap();
+    let five = text
+        .lines()
+        .find(|l| l.contains("5h") && l.contains("used"))
+        .unwrap();
     assert!(
         five.contains("29% used") && five.contains("71% left"),
         "{five}"

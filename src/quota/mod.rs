@@ -65,10 +65,14 @@ fn monthly_window_seconds(resets_at_ms: Option<i64>) -> Option<u64> {
     u64::try_from((reset - start).num_seconds()).ok()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// How fast a window is being used compared with how much of it has elapsed.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct WindowPace {
+    /// Length of the window; `None` when unknown.
     pub window_seconds: Option<u64>,
+    /// Share of the window already elapsed, 0-100.
     pub elapsed_pct: Option<f64>,
+    /// `used_pct / elapsed_pct`: above 1.0 runs out before the reset.
     pub pace: Option<f64>,
 }
 
@@ -98,13 +102,19 @@ pub fn compute_window_pace(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WindowQuota {
     pub window: QuotaWindow,
+    /// Share of the window used, 0-100.
     pub used_pct: Option<f64>,
+    /// Reset time, Unix epoch milliseconds.
     pub resets_at_ms: Option<i64>,
+    /// The vendor turned this window off for the plan.
     pub disabled: bool,
+    /// Requests included in the window (Copilot premium requests).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entitlement: Option<u64>,
+    /// Requests left in the window (Copilot premium requests).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remaining: Option<i64>,
+    /// Whether usage past the entitlement is allowed (Copilot).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overage_permitted: Option<bool>,
 }
@@ -139,12 +149,18 @@ impl WindowQuota {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuotaSnapshot {
     pub harness: Harness,
+    /// Quota pool within the harness (an agy model group, a Copilot quota kind).
     pub group: String,
     pub windows: Vec<WindowQuota>,
+    /// When the vendor data was fetched, Unix epoch milliseconds.
     pub fetched_at_ms: Option<i64>,
+    /// Where the data came from (a file or a vendor command).
     pub source: String,
+    /// The last fetch failed or the data is older than [`STALE_AFTER_INTERVALS`] intervals.
     pub stale: bool,
+    /// Last fetch error, if any.
     pub error: Option<String>,
+    /// Subscription plan name when the vendor reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
 }

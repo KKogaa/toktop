@@ -18,4 +18,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - run: cargo build --lib --no-default-features --locked
+      - run: cargo test --no-default-features --test library_api --locked
+      - name: library has no clap/ratatui/crossterm
+        run: "! cargo tree --no-default-features -e normal --locked | grep -E 'clap|ratatui|crossterm'"
       - run: cargo build --release --locked

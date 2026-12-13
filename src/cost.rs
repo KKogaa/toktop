@@ -13,19 +13,24 @@ use crate::JSON_SCHEMA_VERSION;
 
 pub const DEFAULT_WINDOW: Window = Window::D30;
 
+/// Usage and estimated cost for one cwd, harness, model and subagent.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CostEntry {
+    /// Canonical working directory (symlinks resolved).
     pub cwd: String,
     pub harness: Harness,
     pub model: String,
+    /// Subagent name for subagent usage; `None` for the main agent.
     pub subagent: Option<String>,
     pub sessions: usize,
+    /// First and last event, RFC3339 UTC.
     pub first_at: String,
     pub last_at: String,
     pub input: u64,
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    /// `None` when the model has no known price.
     pub cost_usd: Option<f64>,
 }
 
@@ -38,9 +43,11 @@ impl CostEntry {
     }
 }
 
+/// The `toktop cost --json` document.
 #[derive(Debug, Clone, Serialize)]
 pub struct CostReport {
     pub schema_version: u32,
+    /// RFC3339 UTC.
     pub generated_at: String,
     pub window: Window,
     pub entries: Vec<CostEntry>,
