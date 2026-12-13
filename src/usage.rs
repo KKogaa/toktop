@@ -19,6 +19,10 @@ pub struct UsageEvent {
     pub harness: Harness,
     pub model: String,
     pub project: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<String>,
     pub session: String,
     pub timestamp: String,
     pub input: u64,
