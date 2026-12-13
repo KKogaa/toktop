@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use chrono::{DateTime, Months, Utc};
 use serde::{Deserialize, Serialize};
 
 pub use report::{write_table, QuotaReport, QuotaRow};
@@ -53,9 +54,15 @@ impl QuotaWindow {
         match self {
             QuotaWindow::FiveHour => Some(18_000),
             QuotaWindow::Weekly => Some(604_800),
-            QuotaWindow::Monthly => Some(2_592_000),
+            QuotaWindow::Monthly => None,
         }
     }
+}
+
+fn monthly_window_seconds(resets_at_ms: Option<i64>) -> Option<u64> {
+    let reset = DateTime::<Utc>::from_timestamp_millis(resets_at_ms?)?;
+    let start = reset.checked_sub_months(Months::new(1))?;
+    u64::try_from((reset - start).num_seconds()).ok()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,12 +127,11 @@ impl WindowQuota {
     }
 
     pub fn pace_at(&self, now_ms: i64) -> WindowPace {
-        compute_window_pace(
-            self.window.window_seconds(),
-            self.used_pct,
-            self.resets_at_ms,
-            now_ms,
-        )
+        let window_seconds = match self.window {
+            QuotaWindow::Monthly => monthly_window_seconds(self.resets_at_ms),
+            window => window.window_seconds(),
+        };
+        compute_window_pace(window_seconds, self.used_pct, self.resets_at_ms, now_ms)
     }
 }
 
@@ -426,7 +432,25 @@ mod tests {
     fn window_seconds_matches_contract() {
         assert_eq!(QuotaWindow::FiveHour.window_seconds(), Some(18_000));
         assert_eq!(QuotaWindow::Weekly.window_seconds(), Some(604_800));
-        assert_eq!(QuotaWindow::Monthly.window_seconds(), Some(2_592_000));
+        assert_eq!(QuotaWindow::Monthly.window_seconds(), None);
+    }
+
+    #[test]
+    fn monthly_window_seconds_follow_calendar_boundaries() {
+        let months = [
+            ("2026-03-01T00:00:00Z", 28),
+            ("2024-03-01T00:00:00Z", 29),
+            ("2026-05-01T00:00:00Z", 30),
+            ("2026-08-01T00:00:00Z", 31),
+        ];
+        for (reset, days) in months {
+            let reset_ms = crate::usage::parse_timestamp_ms(reset).unwrap();
+            assert_eq!(
+                monthly_window_seconds(Some(reset_ms)),
+                Some(days * 24 * 60 * 60)
+            );
+        }
+        assert_eq!(monthly_window_seconds(None), None);
     }
 
     #[test]

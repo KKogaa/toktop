@@ -341,7 +341,9 @@ fn quota_lines(
     now_ms: i64,
 ) {
     let label_of = |snap: &QuotaSnapshot, w: &WindowQuota| {
-        if snap.group == "all" || snap.group == crate::quota::copilot::GROUP {
+        if snap.group == "all"
+            || snap.group == crate::quota::copilot::CopilotQuotaGroup::PremiumRequests.label()
+        {
             w.window.label().to_owned()
         } else {
             let name = snap.group.split_whitespace().next().unwrap_or(&snap.group);

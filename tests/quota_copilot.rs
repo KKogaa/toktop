@@ -13,7 +13,7 @@ use ratatui::Terminal;
 use serde_json::Value;
 use tempfile::TempDir;
 use toktop::fleet::FleetPaths;
-use toktop::quota::copilot::{load_github_user, parse_user_json, CopilotQuota, GROUP, SOURCE};
+use toktop::quota::copilot::{load_github_user, parse_user_json, CopilotQuota};
 use toktop::quota::{
     write_table, CommandOutput, CommandRunner, QuotaConfig, QuotaEngine, QuotaReport, QuotaWindow,
     RunError,
@@ -158,8 +158,8 @@ fn parses_business_fixture_skips_unlimited_and_converts_reset_date() {
     assert_eq!(snaps.len(), 1);
     let snap = &snaps[0];
     assert_eq!(snap.harness, Harness::Copilot);
-    assert_eq!(snap.group, GROUP);
-    assert_eq!(snap.source, SOURCE);
+    assert_eq!(snap.group, "premium requests");
+    assert_eq!(snap.source, "copilot-user");
     assert_eq!(snap.plan.as_deref(), Some("business"));
     assert_eq!(snap.fetched_at_ms, Some(fetched));
     assert_eq!(snap.windows.len(), 1);
@@ -294,7 +294,7 @@ fn missing_token_produces_not_signed_in_error_row_with_unknown_pct() {
     let snaps = eng.refresh(now_ms());
     assert_eq!(snaps.len(), 1);
     assert_eq!(snaps[0].harness, Harness::Copilot);
-    assert_eq!(snaps[0].group, GROUP);
+    assert_eq!(snaps[0].group, "premium requests");
     assert_eq!(snaps[0].windows[0].window, QuotaWindow::Monthly);
     assert_eq!(snaps[0].windows[0].used_pct, None);
     assert_eq!(snaps[0].windows[0].left_pct(), None);
@@ -375,12 +375,13 @@ fn report_status_home_and_headroom_render_copilot_quota() {
     let now = at("2026-12-12T12:05:00Z");
     let snaps = parse_user_json(&fixture("copilot-user.json"), fetched).unwrap();
 
-    let report = serde_json::to_value(QuotaReport::new(&snaps, false)).unwrap();
+    let report = serde_json::to_value(QuotaReport::at(&snaps, false, now)).unwrap();
     assert_eq!(report["schema_version"], 1);
     let row = &report["quotas"][0];
     assert_eq!(row["harness"], "copilot");
     assert_eq!(row["group"], "premium requests");
     assert_eq!(row["window"], "monthly");
+    assert_eq!(row["window_seconds"], 2_678_400);
     assert_eq!(row["used_pct"], 14.7);
     assert_eq!(row["left_pct"], 85.3);
     assert_eq!(row["resets_at"], "2027-01-01T00:00:00Z");

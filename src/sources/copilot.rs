@@ -8,7 +8,19 @@ use crate::sources::opencode::open_read_only;
 use crate::sources::Harness;
 use crate::usage::UsageEvent;
 
-const DB_FILENAME: &str = "session-store.db";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopilotUsageDatabase {
+    SessionStore,
+}
+
+impl CopilotUsageDatabase {
+    fn filename(self) -> &'static str {
+        match self {
+            Self::SessionStore => "session-store.db",
+        }
+    }
+}
+
 const UNSUPPORTED_SCHEMA_HINT: &str =
     "expected SQLite table `assistant_usage_events`; update Copilot CLI or toktop";
 const REQUIRED_USAGE_COLUMNS: [&str; 7] = [
@@ -26,7 +38,8 @@ pub fn roots(home: &Path) -> Vec<PathBuf> {
 }
 
 pub fn db_path(home: &Path) -> PathBuf {
-    home.join(".copilot").join(DB_FILENAME)
+    home.join(".copilot")
+        .join(CopilotUsageDatabase::SessionStore.filename())
 }
 
 #[derive(Debug, Default)]
@@ -41,10 +54,10 @@ pub(crate) fn collect_all_cached(
     cache: &mut UsageCache,
     stats: &mut CacheStats,
 ) -> CopilotUsage {
-    let Some(db_path) = paths
-        .iter()
-        .find(|p| p.file_name().is_some_and(|name| name == DB_FILENAME))
-    else {
+    let Some(db_path) = paths.iter().find(|p| {
+        p.file_name()
+            .is_some_and(|name| name == CopilotUsageDatabase::SessionStore.filename())
+    }) else {
         if !cache.copilot_dbs.is_empty() {
             cache.copilot_dbs.clear();
             cache.mark_dirty();

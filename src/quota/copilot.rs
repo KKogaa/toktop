@@ -11,20 +11,129 @@ use super::{FetchOutcome, QuotaProvider, QuotaSnapshot, QuotaWindow, WindowQuota
 use crate::sources::{Harness, Roots};
 use crate::usage::{now_ms, parse_timestamp_ms};
 
-pub const SOURCE: &str = "copilot-user";
-pub const GROUP: &str = "premium requests";
-const DEFAULT_API_URL: &str = "https://api.github.com/copilot_internal/user";
-const DEFAULT_GH_PROGRAM: &str = "gh";
-const DEFAULT_CURL_PROGRAM: &str = "curl";
-const TOKEN_ENV_VARS: [&str; 3] = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopilotQuotaSource {
+    User,
+}
+
+impl CopilotQuotaSource {
+    fn identifier(self) -> &'static str {
+        match self {
+            Self::User => "copilot-user",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum CopilotUserAgent {
+    Toktop,
+}
+
+impl CopilotUserAgent {
+    fn value(self) -> &'static str {
+        match self {
+            Self::Toktop => "toktop",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopilotQuotaGroup {
+    PremiumRequests,
+    Chat,
+    Completions,
+    Other(String),
+}
+
+impl CopilotQuotaGroup {
+    fn from_key(key: &str) -> Self {
+        match key {
+            "premium_interactions" => Self::PremiumRequests,
+            "chat" => Self::Chat,
+            "completions" => Self::Completions,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+
+    fn key(self) -> String {
+        match self {
+            Self::PremiumRequests => "premium_interactions".to_owned(),
+            Self::Chat => "chat".to_owned(),
+            Self::Completions => "completions".to_owned(),
+            Self::Other(key) => key,
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::PremiumRequests => "premium requests".to_owned(),
+            Self::Chat => "chat".to_owned(),
+            Self::Completions => "completions".to_owned(),
+            Self::Other(key) => key.replace('_', " "),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum CopilotTokenEnvironment {
+    Copilot,
+    Gh,
+    Github,
+}
+
+impl CopilotTokenEnvironment {
+    const ALL: [Self; 3] = [Self::Copilot, Self::Gh, Self::Github];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Copilot => "COPILOT_GITHUB_TOKEN",
+            Self::Gh => "GH_TOKEN",
+            Self::Github => "GITHUB_TOKEN",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopilotApiEndpoint {
+    UserQuota,
+}
+
+impl CopilotApiEndpoint {
+    fn url(self) -> &'static str {
+        match self {
+            Self::UserQuota => "https://api.github.com/copilot_internal/user",
+        }
+    }
+}
 
 type EnvLookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
+#[derive(Debug, Deserialize, Default)]
+struct ToktopConfig {
+    #[serde(default)]
+    copilot: CopilotConfig,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct CopilotConfig {
+    #[serde(default)]
+    github_user: Option<String>,
+    #[serde(default)]
+    gh_program: Option<String>,
+    #[serde(default)]
+    curl_program: Option<String>,
+}
+
+#[derive(Debug)]
+struct CopilotSettings {
+    github_user: Option<String>,
+    gh_program: String,
+    curl_program: String,
+}
+
 pub struct CopilotQuota {
-    pub gh_program: String,
-    pub curl_program: String,
-    pub api_url: String,
-    pub github_user: Option<String>,
+    settings: CopilotSettings,
     config_error: Option<String>,
     env: EnvLookup,
     last: Mutex<Vec<QuotaSnapshot>>,
@@ -33,10 +142,7 @@ pub struct CopilotQuota {
 impl fmt::Debug for CopilotQuota {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CopilotQuota")
-            .field("gh_program", &self.gh_program)
-            .field("curl_program", &self.curl_program)
-            .field("api_url", &self.api_url)
-            .field("github_user", &self.github_user)
+            .field("settings", &self.settings)
             .finish_non_exhaustive()
     }
 }
@@ -49,22 +155,27 @@ impl Default for CopilotQuota {
 
 impl CopilotQuota {
     pub fn from_roots(roots: &Roots) -> Self {
-        let (github_user, config_error) = match load_github_user(&config_path(roots)) {
-            Ok(user) => (user, None),
-            Err(err) => (None, Some(err)),
+        let (settings, config_error) = match load_settings(&config_path(roots)) {
+            Ok(settings) => (settings, None),
+            Err(err) => (default_settings(), Some(err)),
         };
         Self {
             config_error,
-            ..Self::with_env(github_user, Arc::new(|name| std::env::var(name).ok()))
+            settings,
+            env: Arc::new(|name| std::env::var(name).ok()),
+            last: Mutex::new(Vec::new()),
         }
     }
 
     pub fn with_env(github_user: Option<String>, env: EnvLookup) -> Self {
+        let mut settings = default_settings();
+        settings.github_user = github_user;
+        Self::with_settings(settings, env)
+    }
+
+    fn with_settings(settings: CopilotSettings, env: EnvLookup) -> Self {
         Self {
-            gh_program: DEFAULT_GH_PROGRAM.to_owned(),
-            curl_program: DEFAULT_CURL_PROGRAM.to_owned(),
-            api_url: DEFAULT_API_URL.to_owned(),
-            github_user,
+            settings,
             config_error: None,
             env,
             last: Mutex::new(Vec::new()),
@@ -72,8 +183,8 @@ impl CopilotQuota {
     }
 
     fn resolve_token(&self, runner: &dyn CommandRunner) -> Result<String, String> {
-        for var in TOKEN_ENV_VARS {
-            if let Some(raw) = (self.env)(var) {
+        for var in CopilotTokenEnvironment::ALL {
+            if let Some(raw) = (self.env)(var.name()) {
                 let trimmed = raw.trim();
                 if !trimmed.is_empty() {
                     return validate_token(trimmed);
@@ -84,11 +195,11 @@ impl CopilotQuota {
             return Err(err.clone());
         }
         let mut args = vec!["auth", "token"];
-        if let Some(user) = self.github_user.as_deref() {
+        if let Some(user) = self.settings.github_user.as_deref() {
             args.push("-u");
             args.push(user);
         }
-        match runner.run(&self.gh_program, &args, FETCH_TIMEOUT) {
+        match runner.run(&self.settings.gh_program, &args, FETCH_TIMEOUT) {
             Err(RunError::NotFound) => Err(self.not_signed_in_message()),
             Err(RunError::Timeout(t)) => {
                 Err(format!("gh auth token timed out after {}s", t.as_secs()))
@@ -106,7 +217,7 @@ impl CopilotQuota {
     }
 
     fn not_signed_in_message(&self) -> String {
-        match self.github_user.as_deref() {
+        match self.settings.github_user.as_deref() {
             Some(user) => format!(
                 "not signed in to GitHub Copilot as {user}: run `gh auth login` or set COPILOT_GITHUB_TOKEN"
             ),
@@ -131,15 +242,16 @@ impl CopilotQuota {
             "\n%{http_code}",
             "-K",
             "-",
-            self.api_url.as_str(),
+            CopilotApiEndpoint::UserQuota.url(),
         ];
         let curl_config = format!(
             "header = \"Authorization: Bearer {token}\"\n\
              header = \"Accept: application/vnd.github+json\"\n\
-             header = \"User-Agent: toktop\"\n"
+             header = \"User-Agent: {}\"\n",
+            CopilotUserAgent::Toktop.value(),
         );
         match runner.run_with_stdin(
-            &self.curl_program,
+            &self.settings.curl_program,
             &args,
             curl_config.as_bytes(),
             FETCH_TIMEOUT,
@@ -197,31 +309,61 @@ fn resolve_config_path(roots: &Roots, xdg_config_home: Option<OsString>) -> Path
         .join("toktop/config.toml")
 }
 
-#[derive(Deserialize, Default)]
-struct ToktopConfig {
-    #[serde(default)]
-    copilot: CopilotConfig,
-}
-
-#[derive(Deserialize, Default)]
-struct CopilotConfig {
-    #[serde(default)]
-    github_user: Option<String>,
-}
-
 pub fn load_github_user(path: &Path) -> Result<Option<String>, String> {
+    load_settings(path).map(|settings| settings.github_user)
+}
+
+fn load_settings(path: &Path) -> Result<CopilotSettings, String> {
+    let defaults = parse_config(
+        include_str!("copilot-defaults.toml"),
+        "bundled Copilot defaults",
+    )?;
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(err) => return Err(format!("cannot read {}: {err}", path.display())),
     };
-    let parsed: ToktopConfig =
-        toml::from_str(&text).map_err(|err| format!("invalid {}: {err}", path.display()))?;
-    Ok(parsed
-        .copilot
-        .github_user
-        .map(|u| u.trim().to_owned())
-        .filter(|u| !u.is_empty()))
+    let overrides = parse_config(&text, &path.display().to_string())?;
+    settings_from_config(defaults.copilot, overrides.copilot)
+}
+
+fn default_settings() -> CopilotSettings {
+    let config = parse_config(
+        include_str!("copilot-defaults.toml"),
+        "bundled Copilot defaults",
+    )
+    .expect("bundled Copilot defaults must parse");
+    settings_from_config(config.copilot, CopilotConfig::default())
+        .expect("bundled Copilot defaults must be complete")
+}
+
+fn parse_config(text: &str, source: &str) -> Result<ToktopConfig, String> {
+    toml::from_str(text).map_err(|err| format!("invalid {source}: {err}"))
+}
+
+fn settings_from_config(
+    defaults: CopilotConfig,
+    overrides: CopilotConfig,
+) -> Result<CopilotSettings, String> {
+    let gh_program = overrides
+        .gh_program
+        .or(defaults.gh_program)
+        .filter(|program| !program.trim().is_empty())
+        .ok_or_else(|| "copilot.gh_program cannot be empty".to_owned())?;
+    let curl_program = overrides
+        .curl_program
+        .or(defaults.curl_program)
+        .filter(|program| !program.trim().is_empty())
+        .ok_or_else(|| "copilot.curl_program cannot be empty".to_owned())?;
+    Ok(CopilotSettings {
+        github_user: overrides
+            .github_user
+            .or(defaults.github_user)
+            .map(|user| user.trim().to_owned())
+            .filter(|user| !user.is_empty()),
+        gh_program,
+        curl_program,
+    })
 }
 
 fn validate_token(raw: &str) -> Result<String, String> {
@@ -284,14 +426,6 @@ fn parse_date_or_timestamp(raw: &str) -> Option<i64> {
     }
 }
 
-fn group_name(key: &str) -> String {
-    if key == "premium_interactions" {
-        GROUP.to_owned()
-    } else {
-        key.replace('_', " ")
-    }
-}
-
 fn used_pct_from_remaining(percent_remaining: Option<f64>) -> Option<f64> {
     percent_remaining
         .filter(|p| p.is_finite())
@@ -307,7 +441,7 @@ fn build_snapshot(
 ) -> QuotaSnapshot {
     QuotaSnapshot {
         harness: Harness::Copilot,
-        group: group_name(key),
+        group: CopilotQuotaGroup::from_key(key).label(),
         windows: vec![WindowQuota {
             window: QuotaWindow::Monthly,
             used_pct: used_pct_from_remaining(raw.percent_remaining),
@@ -318,7 +452,7 @@ fn build_snapshot(
             overage_permitted: raw.overage_permitted,
         }],
         fetched_at_ms: Some(fetched_at_ms),
-        source: SOURCE.to_owned(),
+        source: CopilotQuotaSource::User.identifier().to_owned(),
         stale: false,
         error: None,
         plan: plan.clone(),
@@ -351,10 +485,11 @@ pub fn parse_user_json(text: &str, fetched_at_ms: i64) -> Result<Vec<QuotaSnapsh
         .filter(|p| !p.is_empty());
 
     let mut out = Vec::new();
-    if let Some(raw) = snapshots.get("premium_interactions") {
+    let premium_requests_key = CopilotQuotaGroup::PremiumRequests.key();
+    if let Some(raw) = snapshots.get(&premium_requests_key) {
         if raw.unlimited != Some(true) {
             out.push(build_snapshot(
-                "premium_interactions",
+                &premium_requests_key,
                 raw,
                 &plan,
                 resets_at_ms,
@@ -363,7 +498,9 @@ pub fn parse_user_json(text: &str, fetched_at_ms: i64) -> Result<Vec<QuotaSnapsh
         }
     }
     for (key, raw) in &snapshots {
-        if key == "premium_interactions" || raw.unlimited == Some(true) {
+        if CopilotQuotaGroup::from_key(key) == CopilotQuotaGroup::PremiumRequests
+            || raw.unlimited == Some(true)
+        {
             continue;
         }
         out.push(build_snapshot(key, raw, &plan, resets_at_ms, fetched_at_ms));
@@ -372,10 +509,10 @@ pub fn parse_user_json(text: &str, fetched_at_ms: i64) -> Result<Vec<QuotaSnapsh
     if out.is_empty() {
         out.push(QuotaSnapshot {
             harness: Harness::Copilot,
-            group: GROUP.to_owned(),
+            group: CopilotQuotaGroup::PremiumRequests.label(),
             windows: Vec::new(),
             fetched_at_ms: Some(fetched_at_ms),
-            source: SOURCE.to_owned(),
+            source: CopilotQuotaSource::User.identifier().to_owned(),
             stale: false,
             error: None,
             plan,
@@ -392,10 +529,10 @@ impl QuotaProvider for CopilotQuota {
     fn placeholder(&self) -> QuotaSnapshot {
         QuotaSnapshot {
             harness: Harness::Copilot,
-            group: GROUP.to_owned(),
+            group: CopilotQuotaGroup::PremiumRequests.label(),
             windows: vec![WindowQuota::unknown(QuotaWindow::Monthly)],
             fetched_at_ms: None,
-            source: SOURCE.to_owned(),
+            source: CopilotQuotaSource::User.identifier().to_owned(),
             stale: false,
             error: None,
             plan: None,
@@ -441,5 +578,37 @@ mod tests {
         let err = validate_token("bad\"token\nsecret").unwrap_err();
         assert!(!err.contains("secret"));
         assert!(validate_token("gho_synthetic123").is_ok());
+    }
+
+    #[test]
+    fn config_overrides_programs_and_keeps_github_endpoint_typed() {
+        let config_dir = tempfile::tempdir().unwrap();
+        let config_path = config_dir.path().join("config.toml");
+        std::fs::write(
+            &config_path,
+            "[copilot]\ngh_program = \"/custom/gh\"\ncurl_program = \"/custom/curl\"\n",
+        )
+        .unwrap();
+
+        let settings = load_settings(&config_path).unwrap();
+        assert_eq!(settings.gh_program, "/custom/gh");
+        assert_eq!(settings.curl_program, "/custom/curl");
+        assert_eq!(
+            CopilotApiEndpoint::UserQuota.url(),
+            "https://api.github.com/copilot_internal/user"
+        );
+    }
+
+    #[test]
+    fn config_rejects_untrusted_api_targets() {
+        let config_dir = tempfile::tempdir().unwrap();
+        let config_path = config_dir.path().join("config.toml");
+        std::fs::write(
+            &config_path,
+            "[copilot]\napi_url = \"https://example.invalid/copilot\"\n",
+        )
+        .unwrap();
+
+        assert!(load_settings(&config_path).is_err());
     }
 }

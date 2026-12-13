@@ -128,7 +128,7 @@ pub fn gauges(
         let name = if snap.group.is_empty()
             || snap.group == "default"
             || snap.group == "all"
-            || snap.group == crate::quota::copilot::GROUP
+            || snap.group == crate::quota::copilot::CopilotQuotaGroup::PremiumRequests.label()
         {
             harness_label(snap.harness).to_owned()
         } else {
