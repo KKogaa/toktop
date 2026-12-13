@@ -93,6 +93,18 @@ refresh_interval_seconds = 30
 ```
 Omitted values use the bundled defaults; both values must be positive.
 
+### Cache and scan settings
+The same file sets how often the dashboard saves its usage cache (it also saves on quit) and how
+far back `opencode.db` is searched for z.ai rate-limit errors:
+```toml
+[cache]
+save_interval_seconds = 60
+
+[opencode]
+limit_lookback_days = 8
+```
+Both values must be positive.
+
 ## Quota left
 
 `toktop quota` prints Claude Code's 5h and weekly % used, % left, reset time (local) and the
@@ -106,7 +118,7 @@ group (Gemini, Claude and GPT) is listed with both windows; a disabled bucket re
 without a reset time reads `no reset time`, and with `--offline` agy shows as unknown until a
 fetch has been cached.
 OpenCode runs `zai-usage --json` the same way for z.ai's 5h and weekly % used and reset times,
-falling back to the offline z.ai 429 "exhausted until" rows in `opencode.db` when `zai-usage` is
+falling back to the offline z.ai 429 "exhausted until" rows of the last 8 days in `opencode.db` when `zai-usage` is
 unavailable or fails (or when a fresher 429 beats an older snapshot).
 `--offline` never starts any process. See [ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
 Copilot premium requests are fetched from GitHub with `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`,

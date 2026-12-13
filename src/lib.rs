@@ -13,6 +13,7 @@ pub mod fleet;
 pub mod models;
 pub mod pricing;
 pub mod quota;
+pub mod settings;
 pub mod sources;
 pub mod status;
 #[cfg(feature = "tui")]

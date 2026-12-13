@@ -253,13 +253,14 @@ impl QuotaEngine {
     /// Every provider toktop ships, spawning the real CLIs.
     pub fn with_default_providers(roots: Roots, config: QuotaConfig) -> Self {
         let copilot = copilot::CopilotQuota::from_roots(&roots);
+        let opencode = opencode::OpencodeQuota::from_roots(&roots);
         Self::new(
             roots,
             config,
             vec![
                 Box::new(claude::ClaudeQuota::default()),
                 Box::new(agy::AgyQuota::default()),
-                Box::new(opencode::OpencodeQuota::default()),
+                Box::new(opencode),
                 Box::new(copilot),
             ],
             Arc::new(SystemRunner),

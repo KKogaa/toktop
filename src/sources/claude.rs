@@ -122,7 +122,6 @@ pub(crate) fn collect_cached(
             cached.stamp.ino == stamp.ino
                 && cached.subagent_stamp == subagent_stamp
                 && stamp.size > cached.stamp.size
-                && cached.offset == cached.stamp.size
         });
 
         let project = project_from_path(file, projects_root);
@@ -186,7 +185,8 @@ pub(crate) fn collect_cached(
     for file in &files {
         let key = file.to_string_lossy();
         if let Some(cached) = cache.claude_files.get(key.as_ref()) {
-            usage.warnings += cached.warnings;
+            let partial_tail = cached.offset < cached.stamp.size;
+            usage.warnings += cached.warnings + u64::from(partial_tail);
             for item in &cached.entries {
                 if global_seen.insert((item.message_id.as_str(), item.request_id.as_str())) {
                     usage.events.push(item.event.to_event(Harness::ClaudeCode));
@@ -255,7 +255,7 @@ fn read_file_from(
             }
         };
         bytes_read += n;
-        let has_newline = line.ends_with(b"\n");
+        let line_is_terminated = line.ends_with(b"\n");
         if line.iter().all(u8::is_ascii_whitespace) {
             complete_offset += n;
             continue;
@@ -275,8 +275,8 @@ fn read_file_from(
                 complete_offset += n;
             }
             Err(()) => {
-                warnings += 1;
-                if has_newline {
+                if line_is_terminated {
+                    warnings += 1;
                     complete_offset += n;
                 }
             }

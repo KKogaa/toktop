@@ -27,6 +27,7 @@ pub use route::{
     resolve_fleet_route_binary, BalancedRoute, CandidateStatus, RoleRoute, RouteCandidate,
     RoutePreview, RouteSource, ESTIMATE_LABEL, FLEET_ROUTE_ENV, PRIMARY_ROLES,
 };
+pub(crate) use route_config::resolve_config_path;
 pub use route_config::RouteSettings;
 pub use state::{Mark, RouteState, Until};
 

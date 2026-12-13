@@ -122,11 +122,10 @@ pub(crate) fn collect_all_cached(
             continue;
         }
 
-        let can_append = cache.agy_files.get(&key).is_some_and(|cached| {
-            cached.stamp.ino == stamp.ino
-                && stamp.size > cached.stamp.size
-                && cached.offset == cached.stamp.size
-        });
+        let can_append = cache
+            .agy_files
+            .get(&key)
+            .is_some_and(|cached| cached.stamp.ino == stamp.ino && stamp.size > cached.stamp.size);
 
         if can_append {
             let entry = cache.agy_files.get_mut(&key).unwrap();
@@ -187,7 +186,8 @@ pub(crate) fn collect_all_cached(
     for (root_idx, session, file) in &discovered {
         let key = file.to_string_lossy();
         if let Some(cached) = cache.agy_files.get(key.as_ref()) {
-            usage.warnings += cached.warnings;
+            let partial_tail = cached.offset < cached.stamp.size;
+            usage.warnings += cached.warnings + u64::from(partial_tail);
             let meta = root_metas[*root_idx].get(session.as_str());
             usage.events.extend(cached.events.iter().map(|e| {
                 let mut event = e.to_event(Harness::Agy);
@@ -237,7 +237,7 @@ fn read_file_from(
             }
         };
         bytes_read += n;
-        let has_newline = line.ends_with(b"\n");
+        let line_is_terminated = line.ends_with(b"\n");
         if line.iter().all(u8::is_ascii_whitespace) {
             complete_offset += n;
             continue;
@@ -251,8 +251,8 @@ fn read_file_from(
                 complete_offset += n;
             }
             Err(()) => {
-                warnings += 1;
-                if has_newline {
+                if line_is_terminated {
+                    warnings += 1;
                     complete_offset += n;
                 }
             }
@@ -424,7 +424,8 @@ fn read_file(path: &Path, session: &str, meta: Option<&ConversationMeta>, usage:
         usage.warnings += 1;
         return;
     };
-    usage.warnings += read.warnings;
+    let partial_tail = read.complete_offset < read.end_offset;
+    usage.warnings += read.warnings + u64::from(partial_tail);
     usage.events.extend(read.events.iter().map(|e| {
         let mut event = e.to_event(Harness::Agy);
         apply_conversation_meta(&mut event, meta);

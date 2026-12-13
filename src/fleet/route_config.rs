@@ -32,6 +32,8 @@ struct RequiredRouteSettings {
 #[serde(default, deny_unknown_fields)]
 struct UserFile {
     route: Option<UserRouteSettings>,
+    cache: serde::de::IgnoredAny,
+    opencode: serde::de::IgnoredAny,
 }
 
 #[derive(Default, Deserialize)]
@@ -81,7 +83,7 @@ impl RouteSettings {
     }
 }
 
-fn resolve_config_path(roots: &Roots, xdg_config_home: Option<OsString>) -> PathBuf {
+pub(crate) fn resolve_config_path(roots: &Roots, xdg_config_home: Option<OsString>) -> PathBuf {
     xdg_config_home
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -109,6 +111,19 @@ mod tests {
         let settings = RouteSettings::load_from_path(&path).unwrap();
         assert_eq!(settings.timeout, Duration::from_secs(7));
         assert_eq!(settings.refresh_interval, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn cache_and_opencode_sections_do_not_break_route_timing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[cache]\nsave_interval_seconds = 5\n[opencode]\nlimit_lookback_days = 1\n",
+        )
+        .unwrap();
+        let settings = RouteSettings::load_from_path(&path).unwrap();
+        assert_eq!(settings.timeout, Duration::from_secs(15));
     }
 
     #[test]

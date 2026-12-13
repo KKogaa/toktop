@@ -40,7 +40,7 @@ for an example.
 - `src/cli.rs` — clap commands and text/JSON report output.
 - `src/cost.rs` — `toktop cost` per-cwd usage/cost report (canonicalized cwd, subfolder prefix filter, harness/model/subagent grouping, JSON and human table).
 - `src/tui/` — ratatui dashboard, one file per view (`home.rs` quota cockpit = default view, fed by `App.quota` from the `Refresher`; `overview.rs` shared token/empty-state helpers, `projects.rs`, `sessions.rs` (newest first across a repo's worktrees, details line for the selected row), `headroom.rs` (quota gauges from `App::quota` next to fleet-route state, mismatch flags, output-token meter only where fleet-models.json sets a limit), `route.rs` role list with `+N more`, Enter opens the full chain with skip reasons, `ao.rs` Agent Orchestrator sessions list with Enter drill-down into full session details)
-  plus `chrome.rs` (shared header with window tabs, footer key strip that drops low-rank keys first), `theme.rs` (semantic `Tone` styles, no colour literals in views, `NO_COLOR` aware), `widgets.rs` (pure `gauge_line`), `exhausted.rs` (home 0%-left suggestion: `m` stages `fleet-route mark <key> exhausted`, `y`/Enter confirms through `MarkRunner`), `help.rs` (overlay built from `KEYMAP`) and `refresh.rs` (background per-harness refresh collector and stale-marker merge); `mod.rs`
+  plus `chrome.rs` (shared header with window tabs, footer key strip that drops low-rank keys first), `theme.rs` (semantic `Tone` styles, no colour literals in views, `NO_COLOR` aware), `widgets.rs` (pure `gauge_line`), `exhausted.rs` (home 0%-left suggestion: `m` stages `fleet-route mark <key> exhausted`, `y`/Enter confirms through `MarkRunner`), `help.rs` (overlay built from `KEYMAP`) and `refresh.rs` (background per-harness refresh collector and stale-marker merge; `LiveCache` keeps the usage cache in memory and saves it at most every `cache.save_interval_seconds` and on exit); `mod.rs`
   holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `w` worktrees apart/rolled up (projects), `j`/`k`/`Up`/`Down` select, `Enter` drill into models/sessions/details, `h` headroom, `r` route preview, `a` ao sessions, `?` help overlay (Esc/`?` closes), `q`/Esc
   back or quit), the minimum-size check and the loop, which collects on a background thread (start, window
   key, every `--interval` seconds, default 2 s); `models.rs` is the per-harness model table (input, output, cost, cache %) opened with Enter on a home row, Esc returns.
@@ -59,13 +59,14 @@ for an example.
   read-only SQLite reader for `~/.copilot/session-store.db` `assistant_usage_events`) that turns
   local logs into usage events. `mod.rs` holds `Harness`, `Roots`, detection and `collect` (reads
   every source once; `CollectedSource::status_for_window` filters the collected events per window).
+- `src/settings.rs` — `[cache]` and `[opencode]` settings from `config.toml` over `config/cache-defaults.toml`.
 - `src/usage.rs` — `UsageEvent` type, per-model total aggregation, per-project and per-session
   (`usage_by_session_*`, reusable by the TUI) aggregation, `Window` (5h/24h/7d/30d/all),
   `ProjectGrouping`/`project_group`/`worktree_repo` (repo rollup of ao worktrees, TUI-only; `projects --json` stays per path, reused by session grouping),
   window filtering and a small RFC3339 timestamp parser (no date crate, keeps MSRV 1.81).
 - `src/quota/` — quota left (ADR 0004). `QuotaSnapshot` is the shared contract; a provider implements
   `QuotaProvider` (`claude.rs`, `agy.rs`, `opencode.rs`: spawns `zai-usage --json` for real 5h and
-  weekly % and reset times, falling back to the z.ai 429 "exhausted until" rows of `opencode.db`,
+  weekly % and reset times, falling back to the z.ai 429 "exhausted until" rows of the last 8 days of `opencode.db`,
   read-only and offline, reset text in UTC+8; `copilot.rs`: fetches `/copilot_internal/user` via
   `curl -K -` using `COPILOT_GITHUB_TOKEN`/`GH_TOKEN`/`GITHUB_TOKEN` or `gh auth token [-u <user>]`
   from `config.toml` `copilot.github_user`). `QuotaEngine` fetches what is due,

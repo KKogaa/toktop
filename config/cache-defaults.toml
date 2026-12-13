@@ -1,0 +1,5 @@
+[cache]
+save_interval_seconds = 60
+
+[opencode]
+limit_lookback_days = 8
