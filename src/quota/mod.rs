@@ -6,6 +6,7 @@
 
 pub mod agy;
 pub mod claude;
+pub mod copilot;
 pub mod opencode;
 mod report;
 pub mod runner;
@@ -16,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use chrono::{DateTime, Months, Utc};
 use serde::{Deserialize, Serialize};
 
 pub use report::{write_table, QuotaReport, QuotaRow};
@@ -36,6 +38,7 @@ pub const STALE_AFTER_INTERVALS: u32 = 3;
 pub enum QuotaWindow {
     FiveHour,
     Weekly,
+    Monthly,
 }
 
 impl QuotaWindow {
@@ -43,6 +46,7 @@ impl QuotaWindow {
         match self {
             QuotaWindow::FiveHour => "5h",
             QuotaWindow::Weekly => "weekly",
+            QuotaWindow::Monthly => "monthly",
         }
     }
 
@@ -50,8 +54,15 @@ impl QuotaWindow {
         match self {
             QuotaWindow::FiveHour => Some(18_000),
             QuotaWindow::Weekly => Some(604_800),
+            QuotaWindow::Monthly => None,
         }
     }
+}
+
+fn monthly_window_seconds(resets_at_ms: Option<i64>) -> Option<u64> {
+    let reset = DateTime::<Utc>::from_timestamp_millis(resets_at_ms?)?;
+    let start = reset.checked_sub_months(Months::new(1))?;
+    u64::try_from((reset - start).num_seconds()).ok()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,6 +101,12 @@ pub struct WindowQuota {
     pub used_pct: Option<f64>,
     pub resets_at_ms: Option<i64>,
     pub disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entitlement: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overage_permitted: Option<bool>,
 }
 
 impl WindowQuota {
@@ -99,6 +116,9 @@ impl WindowQuota {
             used_pct: None,
             resets_at_ms: None,
             disabled: false,
+            entitlement: None,
+            remaining: None,
+            overage_permitted: None,
         }
     }
 
@@ -107,12 +127,11 @@ impl WindowQuota {
     }
 
     pub fn pace_at(&self, now_ms: i64) -> WindowPace {
-        compute_window_pace(
-            self.window.window_seconds(),
-            self.used_pct,
-            self.resets_at_ms,
-            now_ms,
-        )
+        let window_seconds = match self.window {
+            QuotaWindow::Monthly => monthly_window_seconds(self.resets_at_ms),
+            window => window.window_seconds(),
+        };
+        compute_window_pace(window_seconds, self.used_pct, self.resets_at_ms, now_ms)
     }
 }
 
@@ -126,6 +145,8 @@ pub struct QuotaSnapshot {
     pub source: String,
     pub stale: bool,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
 }
 
 impl QuotaSnapshot {
@@ -142,6 +163,7 @@ impl QuotaSnapshot {
             source: source.to_owned(),
             stale: false,
             error: None,
+            plan: None,
         }
     }
 }
@@ -214,6 +236,7 @@ impl QuotaEngine {
 
     /// Every provider toktop ships, spawning the real CLIs.
     pub fn with_default_providers(roots: Roots, config: QuotaConfig) -> Self {
+        let copilot = copilot::CopilotQuota::from_roots(&roots);
         Self::new(
             roots,
             config,
@@ -221,6 +244,7 @@ impl QuotaEngine {
                 Box::new(claude::ClaudeQuota::default()),
                 Box::new(agy::AgyQuota::default()),
                 Box::new(opencode::OpencodeQuota::default()),
+                Box::new(copilot),
             ],
             Arc::new(SystemRunner),
         )
@@ -408,6 +432,25 @@ mod tests {
     fn window_seconds_matches_contract() {
         assert_eq!(QuotaWindow::FiveHour.window_seconds(), Some(18_000));
         assert_eq!(QuotaWindow::Weekly.window_seconds(), Some(604_800));
+        assert_eq!(QuotaWindow::Monthly.window_seconds(), None);
+    }
+
+    #[test]
+    fn monthly_window_seconds_follow_calendar_boundaries() {
+        let months = [
+            ("2026-03-01T00:00:00Z", 28),
+            ("2024-03-01T00:00:00Z", 29),
+            ("2026-05-01T00:00:00Z", 30),
+            ("2026-08-01T00:00:00Z", 31),
+        ];
+        for (reset, days) in months {
+            let reset_ms = crate::usage::parse_timestamp_ms(reset).unwrap();
+            assert_eq!(
+                monthly_window_seconds(Some(reset_ms)),
+                Some(days * 24 * 60 * 60)
+            );
+        }
+        assert_eq!(monthly_window_seconds(None), None);
     }
 
     #[test]

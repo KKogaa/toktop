@@ -40,7 +40,7 @@ pub struct CacheFields {
 impl CacheFields {
     pub fn of(harness: Harness) -> Self {
         match harness {
-            Harness::ClaudeCode | Harness::Opencode => CacheFields {
+            Harness::ClaudeCode | Harness::Opencode | Harness::Copilot => CacheFields {
                 read: true,
                 write: true,
             },
@@ -337,6 +337,8 @@ pub struct UsageCache {
     pub opencode_dbs: BTreeMap<String, OpencodeDbCache>,
     #[serde(default)]
     pub opencode_legacy_files: BTreeMap<String, LegacyFileCache>,
+    #[serde(default)]
+    pub copilot_dbs: BTreeMap<String, OpencodeDbCache>,
     #[serde(skip)]
     dirty: bool,
 }
@@ -349,6 +351,7 @@ impl Default for UsageCache {
             agy_files: BTreeMap::new(),
             opencode_dbs: BTreeMap::new(),
             opencode_legacy_files: BTreeMap::new(),
+            copilot_dbs: BTreeMap::new(),
             dirty: false,
         }
     }

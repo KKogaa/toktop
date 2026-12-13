@@ -101,6 +101,7 @@ fn window_from_limit(window: QuotaWindow, limit: &ZaiLimit) -> WindowQuota {
         used_pct,
         resets_at_ms: limit.next_reset_time,
         disabled: false,
+        ..WindowQuota::unknown(window)
     }
 }
 
@@ -128,6 +129,7 @@ pub fn parse_quota_json(text: &str, fetched_at_ms: i64) -> Result<QuotaSnapshot,
         source: ZAI_SOURCE.to_owned(),
         stale: false,
         error: None,
+        plan: None,
     })
 }
 
@@ -247,6 +249,7 @@ fn build(limits: &[RateLimit], warnings: u64, now_ms: i64) -> OpencodeReport {
                 used_pct: Some(100.0),
                 resets_at_ms: Some(limit.resets_at_ms),
                 disabled: false,
+                ..WindowQuota::unknown(w.window)
             };
             newest_live_created_ms = Some(
                 newest_live_created_ms.map_or(limit.created_at_ms, |m| m.max(limit.created_at_ms)),

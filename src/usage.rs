@@ -429,7 +429,8 @@ fn aggregate_projects<'a>(
     prices: &Prices,
     grouping: ProjectGrouping,
 ) -> Vec<ProjectUsage> {
-    let mut grouped: BTreeMap<String, [BTreeMap<String, UsageTotals>; 3]> = BTreeMap::new();
+    let mut grouped: BTreeMap<String, [BTreeMap<String, UsageTotals>; Harness::ALL.len()]> =
+        BTreeMap::new();
     for event in events {
         let project = project_group(project_name(event), grouping);
         let slot = harness_slot(event.harness);
@@ -510,6 +511,7 @@ fn harness_slot(harness: Harness) -> usize {
         Harness::ClaudeCode => 0,
         Harness::Agy => 1,
         Harness::Opencode => 2,
+        Harness::Copilot => 3,
     }
 }
 

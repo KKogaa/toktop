@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod agy;
 pub mod claude;
+pub mod copilot;
 pub mod opencode;
 
 use crate::cache::{self, CacheFields, CacheStats, UsageCache};
@@ -19,16 +20,23 @@ pub enum Harness {
     ClaudeCode,
     Agy,
     Opencode,
+    Copilot,
 }
 
 impl Harness {
-    pub const ALL: [Harness; 3] = [Harness::ClaudeCode, Harness::Agy, Harness::Opencode];
+    pub const ALL: [Harness; 4] = [
+        Harness::ClaudeCode,
+        Harness::Agy,
+        Harness::Opencode,
+        Harness::Copilot,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Harness::ClaudeCode => "claude-code",
             Harness::Agy => "agy",
             Harness::Opencode => "opencode",
+            Harness::Copilot => "copilot",
         }
     }
 }
@@ -156,6 +164,7 @@ impl Roots {
             Harness::ClaudeCode => claude::roots(&self.home),
             Harness::Agy => agy::roots(&self.home),
             Harness::Opencode => opencode::roots(&self.home),
+            Harness::Copilot => copilot::roots(&self.home),
         }
     }
 }
@@ -247,6 +256,12 @@ pub(crate) fn collect_harness_cached(
                     usage_cache.mark_dirty();
                 }
             }
+            Harness::Copilot => {
+                if !usage_cache.copilot_dbs.is_empty() {
+                    usage_cache.copilot_dbs.clear();
+                    usage_cache.mark_dirty();
+                }
+            }
         }
         return CollectedSource {
             harness,
@@ -280,6 +295,16 @@ pub(crate) fn collect_harness_cached(
         }
         Harness::Opencode => {
             let result = opencode::collect_all_cached(&collected.paths, usage_cache, stats);
+            collected.warnings = result.warnings;
+            if let Some(hint) = result.unsupported_schema {
+                collected.status = Status::UnsupportedSchema;
+                collected.hint = Some(hint);
+            } else {
+                collected.events = result.events;
+            }
+        }
+        Harness::Copilot => {
+            let result = copilot::collect_all_cached(&collected.paths, usage_cache, stats);
             collected.warnings = result.warnings;
             if let Some(hint) = result.unsupported_schema {
                 collected.status = Status::UnsupportedSchema;

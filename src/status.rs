@@ -12,6 +12,7 @@ fn label(harness: Harness) -> &'static str {
         Harness::ClaudeCode => "claude",
         Harness::Agy => "agy",
         Harness::Opencode => "opencode",
+        Harness::Copilot => "copilot",
     }
 }
 

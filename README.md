@@ -109,6 +109,10 @@ OpenCode runs `zai-usage --json` the same way for z.ai's 5h and weekly % used an
 falling back to the offline z.ai 429 "exhausted until" rows in `opencode.db` when `zai-usage` is
 unavailable or fails (or when a fresher 429 beats an older snapshot).
 `--offline` never starts any process. See [ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
+Copilot premium requests are fetched from GitHub with `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`,
+`GITHUB_TOKEN`, or `gh auth token`. Optionally set `[copilot].github_user` in
+`~/.config/toktop/config.toml` to select the account; `gh_program` and `curl_program` can
+override the bundled executable names. The API endpoint remains fixed to GitHub.
 
 ## tmux status line
 

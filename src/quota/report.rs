@@ -28,6 +28,14 @@ pub struct QuotaRow {
     pub stale: bool,
     pub error: Option<String>,
     pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entitlement: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overage_permitted: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -68,6 +76,10 @@ impl QuotaReport {
                         stale: snap.stale,
                         error: snap.error.clone(),
                         source: snap.source.clone(),
+                        plan: snap.plan.clone(),
+                        entitlement: w.entitlement,
+                        remaining: w.remaining,
+                        overage_permitted: w.overage_permitted,
                     }
                 })
             })
@@ -85,6 +97,7 @@ fn harness_label(harness: Harness) -> &'static str {
         Harness::ClaudeCode => "Claude Code",
         Harness::Agy => "agy",
         Harness::Opencode => "OpenCode",
+        Harness::Copilot => "GitHub Copilot",
     }
 }
 
@@ -142,6 +155,85 @@ fn format_pace_note(w: &super::WindowQuota, now_ms: i64) -> String {
     }
 }
 
+fn format_header(snap: &QuotaSnapshot) -> String {
+    match &snap.plan {
+        Some(plan) => format!("{} ({plan})  {}", harness_label(snap.harness), snap.group),
+        None => format!("{} ({})", harness_label(snap.harness), snap.group),
+    }
+}
+
+fn format_counts(w: &super::WindowQuota) -> String {
+    match (w.remaining, w.entitlement) {
+        (Some(rem), Some(ent)) => format!(" ({rem}/{ent})"),
+        _ => String::new(),
+    }
+}
+
+fn window_state(w: &super::WindowQuota) -> &'static str {
+    match (w.disabled, w.used_pct, w.resets_at_ms) {
+        (true, _, _) => "  disabled",
+        (false, Some(_), None) => "  no reset time",
+        _ => "",
+    }
+}
+
+fn format_resets(resets_at_ms: Option<i64>, now_ms: i64) -> String {
+    resets_at_ms.map_or_else(String::new, |t| {
+        let when = if t > now_ms {
+            format!("in {}", span(t - now_ms))
+        } else {
+            "passed".to_owned()
+        };
+        format!("  resets {} ({when})", clock(t, now_ms))
+    })
+}
+
+fn write_window(
+    out: &mut impl Write,
+    snap: &QuotaSnapshot,
+    w: &super::WindowQuota,
+    now_ms: i64,
+) -> std::io::Result<()> {
+    if snap.source == super::opencode::SOURCE {
+        return writeln!(
+            out,
+            "  {:<7}{}",
+            w.window.label(),
+            rate_limit_state(w, now_ms)
+        );
+    }
+    let counts = format_counts(w);
+    let resets = format_resets(w.resets_at_ms, now_ms);
+    let pace_note = format_pace_note(w, now_ms);
+    let state = window_state(w);
+    writeln!(
+        out,
+        "  {:<7}{:>5} used {:>5} left{counts}{resets}{pace_note}{state}",
+        w.window.label(),
+        pct(w.used_pct),
+        pct(w.left_pct()),
+    )
+}
+
+fn write_snapshot(out: &mut impl Write, snap: &QuotaSnapshot, now_ms: i64) -> std::io::Result<()> {
+    let as_of = snap.fetched_at_ms.map_or_else(
+        || "never fetched".to_owned(),
+        |t| format!("as of {} ({} ago)", clock(t, now_ms), span(now_ms - t)),
+    );
+    let stale = if snap.stale { "  STALE" } else { "" };
+    writeln!(out, "{}  {as_of}{stale}", format_header(snap))?;
+    if snap.windows.is_empty() && snap.error.is_none() {
+        writeln!(out, "  unlimited")?;
+    }
+    for w in &snap.windows {
+        write_window(out, snap, w, now_ms)?;
+    }
+    if let Some(err) = &snap.error {
+        writeln!(out, "  ! {err}")?;
+    }
+    Ok(())
+}
+
 /// Text table: one block per harness and group, one line per window, times in local time.
 pub fn write_table(
     out: &mut impl Write,
@@ -149,52 +241,7 @@ pub fn write_table(
     now_ms: i64,
 ) -> std::io::Result<()> {
     for snap in snapshots {
-        let as_of = snap.fetched_at_ms.map_or_else(
-            || "never fetched".to_owned(),
-            |t| format!("as of {} ({} ago)", clock(t, now_ms), span(now_ms - t)),
-        );
-        let stale = if snap.stale { "  STALE" } else { "" };
-        writeln!(
-            out,
-            "{} ({})  {as_of}{stale}",
-            harness_label(snap.harness),
-            snap.group
-        )?;
-        for w in &snap.windows {
-            if snap.source == super::opencode::SOURCE {
-                writeln!(
-                    out,
-                    "  {:<7}{}",
-                    w.window.label(),
-                    rate_limit_state(w, now_ms)
-                )?;
-                continue;
-            }
-            let state = match (w.disabled, w.used_pct, w.resets_at_ms) {
-                (true, _, _) => "  disabled",
-                (false, Some(_), None) => "  no reset time",
-                _ => "",
-            };
-            let resets = w.resets_at_ms.map_or_else(String::new, |t| {
-                let when = if t > now_ms {
-                    format!("in {}", span(t - now_ms))
-                } else {
-                    "passed".to_owned()
-                };
-                format!("  resets {} ({when})", clock(t, now_ms))
-            });
-            let pace_note = format_pace_note(w, now_ms);
-            writeln!(
-                out,
-                "  {:<7}{:>5} used {:>5} left{resets}{pace_note}{state}",
-                w.window.label(),
-                pct(w.used_pct),
-                pct(w.left_pct()),
-            )?;
-        }
-        if let Some(err) = &snap.error {
-            writeln!(out, "  ! {err}")?;
-        }
+        write_snapshot(out, snap, now_ms)?;
     }
     Ok(())
 }

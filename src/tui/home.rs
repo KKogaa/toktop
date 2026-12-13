@@ -92,6 +92,7 @@ fn harness_label(harness: Harness) -> &'static str {
         Harness::ClaudeCode => "claude",
         Harness::Agy => "agy",
         Harness::Opencode => "opencode",
+        Harness::Copilot => "copilot",
     }
 }
 
@@ -99,6 +100,7 @@ fn window_label(window: QuotaWindow) -> &'static str {
     match window {
         QuotaWindow::FiveHour => "5h",
         QuotaWindow::Weekly => "week",
+        QuotaWindow::Monthly => "month",
     }
 }
 
@@ -123,7 +125,11 @@ pub fn gauges(
     let mut rows = Vec::new();
     let mut notes = Vec::new();
     for snap in quota {
-        let name = if snap.group.is_empty() || snap.group == "default" || snap.group == "all" {
+        let name = if snap.group.is_empty()
+            || snap.group == "default"
+            || snap.group == "all"
+            || snap.group == crate::quota::copilot::CopilotQuotaGroup::PremiumRequests.label()
+        {
             harness_label(snap.harness).to_owned()
         } else {
             format!("{} {}", harness_label(snap.harness), snap.group)
@@ -572,6 +578,7 @@ mod tests {
                     used_pct: Some(100.0),
                     resets_at_ms: Some(41 * 60_000),
                     disabled: false,
+                    ..WindowQuota::unknown(QuotaWindow::FiveHour)
                 },
                 WindowQuota::unknown(QuotaWindow::Weekly),
             ],
@@ -579,6 +586,7 @@ mod tests {
             source: "t".to_owned(),
             stale,
             error: error.map(str::to_owned),
+            plan: None,
         }
     }
 

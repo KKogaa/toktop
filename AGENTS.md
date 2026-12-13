@@ -42,9 +42,10 @@ clippy, test and release build on every PR and on pushes to `main`.
   and TUI refresh settings from `config.toml`); `Headroom::load` gives each allowed model's
   exhausted/ok state and its harness's limits. Paths from `FleetPaths`
   (`$TOKTOP_FLEET_MODELS`, `$XDG_STATE_HOME`).
-- `src/sources/` — one module per harness (`claude.rs`, `agy.rs`, `opencode.rs`) that turns local
-  logs into usage events. `mod.rs` holds `Harness`, `Roots`, detection and `collect` (reads every
-  source once; `CollectedSource::status_for_window` filters the collected events per window).
+- `src/sources/` — one module per harness (`claude.rs`, `agy.rs`, `opencode.rs`, `copilot.rs`:
+  read-only SQLite reader for `~/.copilot/session-store.db` `assistant_usage_events`) that turns
+  local logs into usage events. `mod.rs` holds `Harness`, `Roots`, detection and `collect` (reads
+  every source once; `CollectedSource::status_for_window` filters the collected events per window).
 - `src/usage.rs` — `UsageEvent` type, per-model total aggregation, per-project and per-session
   (`usage_by_session_*`, reusable by the TUI) aggregation, `Window` (5h/24h/7d/30d/all),
   `ProjectGrouping`/`project_group`/`worktree_repo` (repo rollup of ao worktrees, TUI-only; `projects --json` stays per path, reused by session grouping),
@@ -52,7 +53,9 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/quota/` — quota left (ADR 0004). `QuotaSnapshot` is the shared contract; a provider implements
   `QuotaProvider` (`claude.rs`, `agy.rs`, `opencode.rs`: spawns `zai-usage --json` for real 5h and
   weekly % and reset times, falling back to the z.ai 429 "exhausted until" rows of `opencode.db`,
-  read-only and offline, reset text in UTC+8). `QuotaEngine` fetches what is due,
+  read-only and offline, reset text in UTC+8; `copilot.rs`: fetches `/copilot_internal/user` via
+  `curl -K -` using `COPILOT_GITHUB_TOKEN`/`GH_TOKEN`/`GITHUB_TOKEN` or `gh auth token [-u <user>]`
+  from `config.toml` `copilot.github_user`). `QuotaEngine` fetches what is due,
   keeps the last good snapshot and last attempt in `quota.json` (`store.rs`) and marks stale;
   `Refresher` runs it on a background thread; `runner.rs` is the injectable `CommandRunner`
   (null stdin, timeout then kill). Tests use a fake runner or a fake `claude` on PATH, never the real one.
