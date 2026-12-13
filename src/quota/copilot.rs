@@ -189,7 +189,7 @@ pub fn config_path(roots: &Roots) -> PathBuf {
     resolve_config_path(roots, xdg)
 }
 
-pub fn resolve_config_path(roots: &Roots, xdg_config_home: Option<OsString>) -> PathBuf {
+fn resolve_config_path(roots: &Roots, xdg_config_home: Option<OsString>) -> PathBuf {
     xdg_config_home
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)

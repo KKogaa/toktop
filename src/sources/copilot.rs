@@ -36,16 +36,6 @@ pub struct CopilotUsage {
     pub unsupported_schema: Option<String>,
 }
 
-pub fn collect_all(paths: &[PathBuf]) -> CopilotUsage {
-    match paths
-        .iter()
-        .find(|p| p.file_name().is_some_and(|name| name == DB_FILENAME))
-    {
-        Some(db_path) => collect_db(db_path),
-        None => CopilotUsage::default(),
-    }
-}
-
 pub(crate) fn collect_all_cached(
     paths: &[PathBuf],
     cache: &mut UsageCache,
