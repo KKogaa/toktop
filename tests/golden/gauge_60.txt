@@ -1,4 +1,4 @@
-● claude 5h   ████░░░   62% left  resets 2h13m   as of 12:30
-▲ claude 7d   █░░░░░░   18% left  resets 3d4h    as of 12:30
-✖ agy gemini  ░░░░░░░    0% left  resets 41m     as of 12:29
-◌ agy claude  ░░░░░░░        n/a                 as of 11:02
+● claude 5h   ██████░░░   62% left  pace 0.68  resets 2h13m
+▲ claude 7d   ██░░░░░░░   18% left  pace 1.50  resets 3d4h
+✖ agy gemini  ░░░░░░░░░    0% left  pace 1.16  resets 41m
+◌ agy claude  ░░░░░░░░░        n/a

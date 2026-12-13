@@ -108,6 +108,7 @@ pub struct HomeGauge {
     pub harness: Harness,
     pub label: String,
     pub percent_left: Option<f64>,
+    pub pace: Option<f64>,
     pub resets_in: Option<String>,
     pub tone: Tone,
     pub as_of: Option<String>,
@@ -137,10 +138,14 @@ pub fn gauges(
                 .resets_at_ms
                 .filter(|t| *t > now_ms)
                 .map(|t| format_span(t - now_ms));
+            let pace = (!w.disabled && w.resets_at_ms.is_some_and(|t| t > now_ms))
+                .then(|| w.pace_at(now_ms).pace)
+                .flatten();
             rows.push(HomeGauge {
                 harness: snap.harness,
                 label: format!("{name} {}", window_label(w.window)),
                 percent_left: w.left_pct(),
+                pace,
                 resets_in,
                 tone,
                 as_of: as_of.clone(),
@@ -379,6 +384,7 @@ pub fn body_lines(input: &HomeInput, width: u16, height: u16) -> Vec<Line<'stati
             &GaugeRow {
                 label: &row.label,
                 percent_left: row.percent_left,
+                pace: row.pace,
                 resets_in: row.resets_in.as_deref(),
                 tone: row.tone,
                 as_of: row.as_of.as_deref(),
@@ -475,7 +481,16 @@ fn route_lines(input: &HomeInput, width: usize) -> Vec<Line<'static>> {
         .into_iter()
         .map(|(text, tone)| (text, theme::style(tone)))
         .collect();
-    flow_lines(lead, &items, width)
+    let mut lines = flow_lines(lead, &items, width);
+    if let Some(note) = input.route.source.estimate_notice() {
+        let indent = " ".repeat(lead.chars().count());
+        let text = format!("{indent}{note}");
+        lines.push(Line::from(Span::styled(
+            clip(&text, width),
+            theme::style(Tone::Warn),
+        )));
+    }
+    lines
 }
 
 /// Draw the home view.

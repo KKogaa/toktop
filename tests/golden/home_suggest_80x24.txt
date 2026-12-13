@@ -1,9 +1,9 @@
  toktop home                                              5h  24h  7d  30d  all
 
-> ● claude 5h      ██████████████░░░░░░░░   62% left  resets 41m     as of 23:59
-  ✖ agy gemini 5h  ░░░░░░░░░░░░░░░░░░░░░░    0% left  resets 41m     as of 23:59
+> ● claude 5h      ███████░░░░   62% left  pace 0.44  resets 41m     as of 23:59
+  ✖ agy gemini 5h  ░░░░░░░░░░░    0% left  pace 1.16  resets 41m     as of 23:59
   ▲ quota 0% - press m to mark exhausted
-  ● agy claude 5h  █████████████████████░   95% left  resets 41m     as of 23:59
+  ● agy claude 5h  ██████████░   95% left  pace 0.06  resets 41m     as of 23:59
 
 24h   no usage in this window
 

@@ -19,9 +19,14 @@ pub use models::{
     FleetModels, HarnessConfig, RoleCandidate, RoleConfig, WindowLimit, DEFAULT_THRESHOLD,
 };
 pub use report::{
-    ModelHeadroomReport, ModelState, RoleRouteReport, RouteCandidateReport, SkippedCandidateReport,
+    BalancedFromReport, BalancedReport, ModelHeadroomReport, ModelState, RoleRouteReport,
+    RouteCandidateReport, SkippedCandidateReport,
 };
-pub use route::{CandidateStatus, RoleRoute, RouteCandidate, RoutePreview, PRIMARY_ROLES};
+pub use route::{
+    resolve_fleet_route_binary, BalancedRoute, CandidateStatus, RoleRoute, RouteCandidate,
+    RoutePreview, RouteSource, DEFAULT_ROUTE_TIMEOUT, ESTIMATE_LABEL, FLEET_ROUTE_ENV,
+    PRIMARY_ROLES,
+};
 pub use state::{Mark, RouteState, Until};
 
 use crate::sources::Roots;

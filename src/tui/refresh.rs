@@ -2,15 +2,20 @@
 
 use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::cache::{self, CacheStats, UsageCache};
+use crate::fleet::{FleetPaths, RoutePreview, DEFAULT_ROUTE_TIMEOUT};
+use crate::quota::{CommandRunner, SystemRunner};
 use crate::sources::{self, CollectedSource, Harness, Roots, Status};
+use crate::usage::now_ms;
 
 /// Default dashboard refresh interval in seconds.
 pub const DEFAULT_REFRESH_SECS: u64 = 2;
+pub const DEFAULT_ROUTE_REFRESH_SECS: u64 = 30;
 
 /// Outcome of refreshing a single harness.
 #[derive(Debug, Clone)]
@@ -225,4 +230,126 @@ impl Collector {
         self.last_completed = Some(now);
         handle.join().ok()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RouteSignal {
+    Refresh,
+    Stop,
+}
+
+struct RouteJob {
+    roots: Roots,
+    fleet_paths: FleetPaths,
+    offline: bool,
+    interval: Duration,
+    timeout: Duration,
+    runner: Arc<dyn CommandRunner>,
+    latest: Arc<Mutex<Option<RoutePreview>>>,
+    collected: Arc<Mutex<Option<Vec<CollectedSource>>>>,
+}
+
+pub struct RouteRefresher {
+    latest: Arc<Mutex<Option<RoutePreview>>>,
+    collected: Arc<Mutex<Option<Vec<CollectedSource>>>>,
+    tx: mpsc::Sender<RouteSignal>,
+}
+
+impl RouteRefresher {
+    pub fn spawn(roots: Roots, fleet_paths: FleetPaths, offline: bool) -> Self {
+        Self::spawn_with_runner(
+            roots,
+            fleet_paths,
+            offline,
+            Duration::from_secs(DEFAULT_ROUTE_REFRESH_SECS),
+            DEFAULT_ROUTE_TIMEOUT,
+            Arc::new(SystemRunner),
+        )
+    }
+
+    pub fn spawn_with_runner(
+        roots: Roots,
+        fleet_paths: FleetPaths,
+        offline: bool,
+        interval: Duration,
+        timeout: Duration,
+        runner: Arc<dyn CommandRunner>,
+    ) -> Self {
+        let latest = Arc::new(Mutex::new(None));
+        let collected = Arc::new(Mutex::new(None));
+        let (tx, rx) = mpsc::channel();
+        let job = RouteJob {
+            roots,
+            fleet_paths,
+            offline,
+            interval,
+            timeout,
+            runner,
+            latest: Arc::clone(&latest),
+            collected: Arc::clone(&collected),
+        };
+        thread::spawn(move || run_route_loop(job, rx));
+        Self {
+            latest,
+            collected,
+            tx,
+        }
+    }
+
+    pub fn latest(&self) -> Option<RoutePreview> {
+        self.latest.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn set_collected(&self, collected: Option<Vec<CollectedSource>>) {
+        if let Ok(mut guard) = self.collected.lock() {
+            *guard = collected;
+        }
+    }
+
+    pub fn trigger(&self) {
+        let _ = self.tx.send(RouteSignal::Refresh);
+    }
+}
+
+impl Drop for RouteRefresher {
+    fn drop(&mut self) {
+        let _ = self.tx.send(RouteSignal::Stop);
+    }
+}
+
+fn run_route_loop(job: RouteJob, rx: mpsc::Receiver<RouteSignal>) {
+    loop {
+        refresh_route_once(&job);
+        if !wait_for_next_route_tick(&rx, job.interval) {
+            break;
+        }
+    }
+}
+
+fn refresh_route_once(job: &RouteJob) {
+    let snapshot = job.collected.lock().ok().and_then(|g| g.clone());
+    let preview = RoutePreview::resolve(
+        &job.roots,
+        &job.fleet_paths,
+        snapshot.as_deref(),
+        now_ms(),
+        job.runner.as_ref(),
+        job.timeout,
+        job.offline,
+    );
+    if let Ok(mut guard) = job.latest.lock() {
+        *guard = Some(preview);
+    }
+}
+
+fn wait_for_next_route_tick(rx: &mpsc::Receiver<RouteSignal>, interval: Duration) -> bool {
+    match rx.recv_timeout(interval) {
+        Ok(RouteSignal::Stop) | Err(RecvTimeoutError::Disconnected) => false,
+        Err(RecvTimeoutError::Timeout) => true,
+        Ok(RouteSignal::Refresh) => !drain_contains_stop(rx),
+    }
+}
+
+fn drain_contains_stop(rx: &mpsc::Receiver<RouteSignal>) -> bool {
+    rx.try_iter().any(|sig| sig == RouteSignal::Stop)
 }

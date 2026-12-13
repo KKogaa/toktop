@@ -28,6 +28,16 @@ pub trait CommandRunner: Send + Sync {
         args: &[&str],
         timeout: Duration,
     ) -> Result<CommandOutput, RunError>;
+
+    fn run_with_env(
+        &self,
+        program: &str,
+        args: &[&str],
+        _env: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<CommandOutput, RunError> {
+        self.run(program, args, timeout)
+    }
 }
 
 /// Runner that really spawns the process.
@@ -51,8 +61,19 @@ impl CommandRunner for SystemRunner {
         args: &[&str],
         timeout: Duration,
     ) -> Result<CommandOutput, RunError> {
+        self.run_with_env(program, args, &[], timeout)
+    }
+
+    fn run_with_env(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<CommandOutput, RunError> {
         let mut child = Command::new(program)
             .args(args)
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

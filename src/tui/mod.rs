@@ -251,6 +251,8 @@ pub struct App {
     pub ao_store: crate::ao::AoStore,
     /// Selection and open detail state for the `ao` sessions view.
     pub ao: ao::AoState,
+    /// Cached route preview from the background `fleet-route` refresher.
+    pub route_preview: Option<RoutePreview>,
 }
 
 impl Default for App {
@@ -272,6 +274,7 @@ impl Default for App {
             route: route::RouteState::default(),
             ao_store: crate::ao::AoStore::default(),
             ao: ao::AoState::default(),
+            route_preview: None,
         }
     }
 }
@@ -544,7 +547,14 @@ fn draw_view(
 ) {
     match app.view {
         View::Home => {
-            let preview = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
+            let local;
+            let preview = match &app.route_preview {
+                Some(cached) => cached,
+                None => {
+                    local = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
+                    &local
+                }
+            };
             home::render(
                 frame,
                 area,
@@ -553,7 +563,7 @@ fn draw_view(
                     quota: &app.quota,
                     offline: app.offline,
                     collected: app.collected.as_deref(),
-                    route: &preview,
+                    route: preview,
                     roots,
                     now_ms: now,
                     utc_offset_secs: app.utc_offset_secs,
@@ -596,9 +606,15 @@ fn draw_view(
             now,
         ),
         View::Route => {
-            // Re-read on every redraw so a fleet-route change shows on the next refresh.
-            let preview = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
-            route::render_state(frame, area, &preview, app.window, &app.route);
+            let local;
+            let preview = match &app.route_preview {
+                Some(cached) => cached,
+                None => {
+                    local = RoutePreview::load(fleet_paths, app.collected.as_deref(), now);
+                    &local
+                }
+            };
+            route::render_state(frame, area, preview, app.window, &app.route);
         }
         View::Ao => {
             let (prices, _) =
@@ -671,6 +687,11 @@ fn event_loop(
         ..App::default()
     };
     let mut collector = refresh::Collector::new(roots.clone(), interval);
+    let route_refresher = refresh::RouteRefresher::spawn(
+        roots.clone(),
+        fleet_paths.clone(),
+        offline || quota.is_some(),
+    );
     let poll_every = POLL_EVERY.min(interval);
     let mut last_draw: Option<Instant> = None;
     let mut dirty = true;
@@ -687,12 +708,20 @@ fn event_loop(
         }
         if let Some(results) = collector.poll_finished(now_instant) {
             app.apply_refresh(results);
+            route_refresher.set_collected(app.collected.clone());
             dirty = true;
         }
         if let Some(refresher) = quota {
             let latest = refresher.latest();
             if latest != app.quota {
                 app.quota = latest;
+                route_refresher.trigger();
+                dirty = true;
+            }
+        }
+        if let Some(latest_route) = route_refresher.latest() {
+            if app.route_preview.as_ref() != Some(&latest_route) {
+                app.route_preview = Some(latest_route);
                 dirty = true;
             }
         }
@@ -716,6 +745,8 @@ fn event_loop(
                 let current_headroom =
                     (app.view == View::Headroom).then(|| Headroom::load(&fleet_paths, now));
                 let mark_runner = SystemMarkRunner::default();
+                let headroom_feedback = app.headroom.feedback.clone();
+                let exhausted_feedback = app.exhausted.feedback.clone();
                 match app.handle_key_with_headroom(
                     key.code,
                     now,
@@ -725,6 +756,11 @@ fn event_loop(
                     Outcome::Quit => return Ok(()),
                     Outcome::Refresh => collector.start(),
                     Outcome::Continue => {}
+                }
+                if app.headroom.feedback != headroom_feedback
+                    || app.exhausted.feedback != exhausted_feedback
+                {
+                    route_refresher.trigger();
                 }
                 dirty = true;
             }

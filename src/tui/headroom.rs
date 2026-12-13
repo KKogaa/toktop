@@ -367,10 +367,16 @@ fn quota_lines(
                 .resets_at_ms
                 .filter(|t| *t > now_ms)
                 .map(|t| compact(t - now_ms));
+            let pace = w
+                .resets_at_ms
+                .is_some_and(|t| t > now_ms)
+                .then(|| w.pace_at(now_ms).pace)
+                .flatten();
             let label = label_of(snap, w);
             let row = GaugeRow {
                 label: &label,
                 percent_left: w.left_pct(),
+                pace,
                 resets_in: resets.as_deref(),
                 tone: gauge_tone(snap, w),
                 as_of: as_of.as_deref(),

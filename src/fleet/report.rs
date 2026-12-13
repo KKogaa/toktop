@@ -158,6 +158,21 @@ pub struct SkippedCandidateReport {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BalancedFromReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BalancedReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<BalancedFromReport>,
+    pub reason: String,
+}
+
 /// Serializable routing decision and fallback chain for one role.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RoleRouteReport {
@@ -169,6 +184,10 @@ pub struct RoleRouteReport {
     pub effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub balanced: Option<BalancedReport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub fallback: Vec<RouteCandidateReport>,
     pub skipped: Vec<SkippedCandidateReport>,
 }
@@ -196,6 +215,18 @@ impl RoleRouteReport {
             None => (None, None, None, Some(no_eligible_reason(route))),
         };
 
+        let balanced = route.balanced.as_ref().map(|b| {
+            let from =
+                (b.from_harness.is_some() || b.from_model.is_some()).then(|| BalancedFromReport {
+                    harness: b.from_harness.clone(),
+                    model: b.from_model.clone(),
+                });
+            BalancedReport {
+                from,
+                reason: b.reason.clone(),
+            }
+        });
+
         let fallback = route
             .fallback_chain()
             .map(RouteCandidateReport::from_candidate)
@@ -213,6 +244,8 @@ impl RoleRouteReport {
             model,
             effort,
             reason,
+            balanced,
+            warnings: route.warnings.clone(),
             fallback,
             skipped,
         }

@@ -827,6 +827,7 @@ fn gauge_frame(width: u16) -> String {
         GaugeRow {
             label: "claude 5h",
             percent_left: Some(62.0),
+            pace: Some(0.68),
             resets_in: Some("2h13m"),
             tone: Tone::Ok,
             as_of: Some("12:30"),
@@ -834,6 +835,7 @@ fn gauge_frame(width: u16) -> String {
         GaugeRow {
             label: "claude 7d",
             percent_left: Some(18.0),
+            pace: Some(1.50),
             resets_in: Some("3d4h"),
             tone: Tone::Warn,
             as_of: Some("12:30"),
@@ -841,6 +843,7 @@ fn gauge_frame(width: u16) -> String {
         GaugeRow {
             label: "agy gemini",
             percent_left: Some(0.0),
+            pace: Some(1.16),
             resets_in: Some("41m"),
             tone: Tone::Exhausted,
             as_of: Some("12:29"),
@@ -848,6 +851,7 @@ fn gauge_frame(width: u16) -> String {
         GaugeRow {
             label: "agy claude",
             percent_left: None,
+            pace: None,
             resets_in: None,
             tone: Tone::Stale,
             as_of: Some("11:02"),
