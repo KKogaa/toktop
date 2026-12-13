@@ -301,7 +301,7 @@ pub fn render_with_pricing(
             if partial {
                 frame.render_widget(
                     Paragraph::new(Span::styled(
-                        "* excl. unpriced models",
+                        "* excl. unpriced models; API-equivalent estimate",
                         theme::style(Tone::Muted),
                     )),
                     note,

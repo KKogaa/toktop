@@ -297,6 +297,7 @@ fn models_keeps_total_and_footnote_when_rows_do_not_fit() {
     let text = frame(&a, 60, 10);
     assert!(text.contains("total"), "{text}");
     assert!(text.contains("excl. unpriced"), "{text}");
+    assert!(text.contains("API-equivalent estimate"), "{text}");
 }
 
 #[test]

@@ -735,7 +735,7 @@ fn write_usage_table<'a>(
         let models: Vec<&str> = unpriced.iter().map(String::as_str).collect();
         writeln!(
             out,
-            "note: est. cost excludes models with no known price: {}",
+            "note: API-equivalent estimate excludes models with no known price: {}",
             models.join(", ")
         )?;
     }
@@ -913,7 +913,7 @@ pub fn write_table(out: &mut impl Write, report: &Summary, prices: &Prices) -> s
         let models: Vec<&str> = unpriced.iter().map(String::as_str).collect();
         writeln!(
             out,
-            "note: est. cost and saved are estimates from list prices (built-in, overridden by pricing.toml); n/a = no known price; * = total excludes: {}",
+            "note: est. cost and saved are API-equivalent estimates from built-in prices (overridden by pricing.toml); n/a = no known price; * = total excludes: {}",
             models.join(", ")
         )?;
     }

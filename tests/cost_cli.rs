@@ -129,7 +129,7 @@ fn json_of(output: &Output) -> Value {
 }
 
 #[test]
-fn cwd_grouping_subagent_split_and_unknown_price_across_harnesses() {
+fn cwd_grouping_subagent_split_and_priced_aliases_across_harnesses() {
     let home = tempfile::tempdir().unwrap();
     let roots = Roots {
         home: home.path().to_path_buf(),
@@ -320,21 +320,25 @@ fn cwd_grouping_subagent_split_and_unknown_price_across_harnesses() {
         .unwrap();
     assert_eq!(oc_main["model"], "zai-coding-plan/glm-5.4");
     assert_eq!(oc_main["output"], 250);
-    assert!(oc_main["cost_usd"].is_null());
+    assert!(
+        (oc_main["cost_usd"].as_f64().unwrap() - 0.002578).abs() < 1e-12,
+        "{:?}",
+        oc_main["cost_usd"]
+    );
 
     let oc_sub = entries
         .iter()
         .find(|e| e["harness"] == "opencode" && e["subagent"] == "review-verifier")
         .unwrap();
     assert_eq!(oc_sub["model"], "zai-coding-plan/glm-5.3-flash");
-    assert!(oc_sub["cost_usd"].is_null());
+    assert!((oc_sub["cost_usd"].as_f64().unwrap() - 0.0001115).abs() < 1e-12);
 
     let agy_main = entries
         .iter()
         .find(|e| e["harness"] == "agy" && e["subagent"].is_null())
         .unwrap();
     assert_eq!(agy_main["model"], "gemini-4-neon-high");
-    assert!(agy_main["cost_usd"].is_null());
+    assert!((agy_main["cost_usd"].as_f64().unwrap() - 0.00303).abs() < 1e-12);
 
     let agy_sub = entries
         .iter()
@@ -586,7 +590,7 @@ fn cli_cost_json_table_and_pricing_override() {
     assert!(table.contains("total (all)"), "{table}");
     assert!(
         table
-            .contains("note: est. cost excludes models with no known price: custom-unpriced-model"),
+            .contains("note: API-equivalent estimate excludes models with no known price: custom-unpriced-model"),
         "{table}"
     );
 

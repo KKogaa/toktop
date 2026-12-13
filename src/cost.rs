@@ -344,7 +344,7 @@ pub fn write_table(out: &mut impl Write, report: &CostReport) -> std::io::Result
         let models: Vec<&str> = unpriced_models.into_iter().collect();
         writeln!(
             out,
-            "note: est. cost excludes models with no known price: {}",
+            "note: API-equivalent estimate excludes models with no known price: {}",
             models.join(", ")
         )?;
     }

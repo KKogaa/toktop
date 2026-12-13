@@ -11,7 +11,7 @@ use toktop::tui::models;
 use toktop::usage::Window;
 
 const NEON: &str = r#"
-# Plan alias with no public price.
+# Override a subscription plan alias.
 [[price]]
 model = "gemini-4-neon-*"
 input = 1.25
@@ -58,7 +58,10 @@ fn valid_file_prices_aliases_and_overrides_builtins() {
         prices.price("claude-sonnet-4-6"),
         builtin_price("claude-sonnet-4-6")
     );
-    assert_eq!(prices.price("gemini-4-hydrogen-low"), None);
+    assert_eq!(
+        prices.price("gemini-4-hydrogen-low"),
+        builtin_price("gemini-4-hydrogen")
+    );
 }
 
 #[test]
@@ -77,7 +80,10 @@ fn syntax_error_reports_path_and_line_and_falls_back_to_builtins() {
 
     let (prices, notice) = Prices::load_or_builtin(&path);
     assert_eq!(prices, Prices::builtin());
-    assert_eq!(prices.price("gemini-4-neon-preview"), None);
+    assert_eq!(
+        prices.price("gemini-4-neon-preview"),
+        builtin_price("gemini-4-neon")
+    );
     let notice = notice.unwrap();
     assert!(notice.starts_with(&text), "{notice}");
     assert!(notice.ends_with("using built-in prices"), "{notice}");
@@ -228,12 +234,11 @@ fn cli_broken_file_warns_on_stderr_and_keeps_json_stdout_valid() {
     );
     assert!(stderr.contains("using built-in prices"), "{stderr}");
 
-    // The table falls back to built-in prices: the alias is unpriced again.
+    // The table falls back to the built-in API-equivalent alias price.
     let text = String::from_utf8(run_summary(home.path(), &[]).stdout).unwrap();
-    assert!(
-        text.contains("total excludes: gemini-4-neon-preview"),
-        "{text}"
-    );
+    assert!(text.contains("gemini-4-neon-preview"), "{text}");
+    assert!(text.contains("$3.30"), "{text}");
+    assert!(!text.contains("total excludes"), "{text}");
 }
 
 #[test]

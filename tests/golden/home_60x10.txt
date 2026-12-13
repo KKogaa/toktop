@@ -6,5 +6,5 @@
   ● agy gemini week  ███████████░░   88% left  resets 4d4h
   ● agy claude 5h    ████████████░   95% left  resets 4h00m
   ● agy claude week  ██████████░░░   80% left  resets 3d18h
-24h   cost $3.32*  cache 75%  out 126.0k  in 63.0k
+24h   cost $3.45  cache 75%  out 126.0k  in 63.0k
 j/k select  Enter models  1-5 window  ? help  q quit

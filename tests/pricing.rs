@@ -135,7 +135,7 @@ fn report_shows_estimated_cost_per_model_and_window() {
     assert_eq!(cost_cells(&text, "all"), ["$65.60", "$11.40", "*"]);
 
     let note = line_with(&text, "note:");
-    assert!(note.contains("estimate"), "{note}");
+    assert!(note.contains("API-equivalent estimate"), "{note}");
     assert!(note.contains("n/a"), "{note}");
     assert!(note.ends_with("mystery-model-1"), "{note}");
     assert!(

@@ -7,7 +7,7 @@
   ● agy claude 5h    ████████████░   95% left  resets 4h00m
   ● agy claude week  ██████████░░░   80% left  resets 3d18h
 
-24h   cost $3.32*  cache 75%  out 126.0k  in 63.0k
+24h   cost $3.45  cache 75%  out 126.0k  in 63.0k
 
 route plan gemini-4-neon-high
       implement gemini-4-neon-medium
