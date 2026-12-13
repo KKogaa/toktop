@@ -49,6 +49,8 @@ fn event_with_totals(
         harness,
         model: model.to_owned(),
         project: project.to_owned(),
+        cwd: None,
+        subagent: None,
         session: "sess-1".to_owned(),
         timestamp: ts(hours_ago),
         input: totals.input,

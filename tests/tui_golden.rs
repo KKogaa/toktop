@@ -50,6 +50,8 @@ fn event(
         harness,
         model: model.to_owned(),
         project: project.to_owned(),
+        cwd: None,
+        subagent: None,
         session: session.to_owned(),
         timestamp: format!("2026-01-19T{hour:02}:00:00Z"),
         input: n,

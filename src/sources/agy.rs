@@ -7,11 +7,12 @@
 //! Malformed lines and `PLANNER_RESPONSE` entries missing required fields are
 //! counted as warnings and the rest of the file is still read.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 
 use crate::cache::{AgyFileCache, CacheStats, CachedEvent, FileStamp, UsageCache};
@@ -19,6 +20,7 @@ use crate::sources::Harness;
 use crate::usage::UsageEvent;
 
 const UNATTRIBUTED_PROJECT: &str = "unattributed";
+const SUMMARIES_DB_FILENAME: &str = "conversation_summaries.db";
 
 pub fn roots(home: &Path) -> Vec<PathBuf> {
     ["antigravity-acp", "antigravity-cli"]
@@ -89,12 +91,19 @@ pub(crate) fn collect_all_cached(
 ) -> AgyUsage {
     let mut usage = AgyUsage::default();
     let mut discovered = Vec::new();
-    for root in brain_roots {
-        discovered.extend(transcript_files(root, &mut usage.warnings));
+    let mut root_metas = Vec::with_capacity(brain_roots.len());
+    for (root_idx, root) in brain_roots.iter().enumerate() {
+        let root_files = transcript_files(root, &mut usage.warnings);
+        discovered.extend(
+            root_files
+                .into_iter()
+                .map(|(session, file)| (root_idx, session, file)),
+        );
+        root_metas.push(load_conversation_meta(root));
     }
 
     let mut active_keys: HashSet<String> = HashSet::with_capacity(discovered.len());
-    for (session, file) in &discovered {
+    for (_, session, file) in &discovered {
         let key = file.to_string_lossy().into_owned();
         active_keys.insert(key.clone());
 
@@ -130,6 +139,7 @@ pub(crate) fn collect_all_cached(
                 if let Some(proj) = read.discovered_project {
                     for cached_event in &mut entry.events {
                         cached_event.project.clone_from(&proj);
+                        cached_event.cwd = Some(proj.clone());
                     }
                     entry.project = Some(proj);
                 }
@@ -174,13 +184,16 @@ pub(crate) fn collect_all_cached(
         cache.mark_dirty();
     }
 
-    for (_, file) in &discovered {
+    for (root_idx, session, file) in &discovered {
         let key = file.to_string_lossy();
         if let Some(cached) = cache.agy_files.get(key.as_ref()) {
             usage.warnings += cached.warnings;
-            usage
-                .events
-                .extend(cached.events.iter().map(|e| e.to_event(Harness::Agy)));
+            let meta = root_metas[*root_idx].get(session.as_str());
+            usage.events.extend(cached.events.iter().map(|e| {
+                let mut event = e.to_event(Harness::Agy);
+                apply_conversation_meta(&mut event, meta);
+                event
+            }));
         }
     }
 
@@ -251,6 +264,7 @@ fn read_file_from(
         .unwrap_or(UNATTRIBUTED_PROJECT);
     for event in &mut events {
         event.project = project_name.to_owned();
+        event.cwd.clone_from(&discovered_project);
     }
     Some(FileRead {
         events,
@@ -263,8 +277,81 @@ fn read_file_from(
 }
 
 fn collect_into(brain_root: &Path, usage: &mut AgyUsage) {
+    let meta_map = load_conversation_meta(brain_root);
     for (session, file) in transcript_files(brain_root, &mut usage.warnings) {
-        read_file(&file, &session, usage);
+        read_file(&file, &session, meta_map.get(session.as_str()), usage);
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ConversationMeta {
+    cwd: Option<String>,
+    subagent: Option<String>,
+}
+
+fn load_conversation_meta(brain_root: &Path) -> HashMap<String, ConversationMeta> {
+    let Some(db_path) = brain_root.parent().map(|p| p.join(SUMMARIES_DB_FILENAME)) else {
+        return HashMap::new();
+    };
+    if !db_path.is_file() {
+        return HashMap::new();
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let Ok(conn) = Connection::open_with_flags(&db_path, flags) else {
+        return HashMap::new();
+    };
+    if conn.execute_batch("PRAGMA query_only = ON;").is_err() {
+        return HashMap::new();
+    }
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT conversation_id, workspace_uris, agent_name, parent_conversation_id FROM conversation_summaries",
+    ) else {
+        return HashMap::new();
+    };
+    let Ok(rows) = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+        ))
+    }) else {
+        return HashMap::new();
+    };
+    let mut map = HashMap::new();
+    for (id, uris, agent_name, parent_id) in rows.flatten() {
+        let cwd = parse_workspace_uri(uris.as_deref());
+        let is_child = parent_id.as_deref().is_some_and(|p| !p.is_empty());
+        let subagent = if is_child {
+            agent_name.filter(|a| !a.is_empty())
+        } else {
+            None
+        };
+        if cwd.is_some() || subagent.is_some() {
+            map.insert(id, ConversationMeta { cwd, subagent });
+        }
+    }
+    map
+}
+
+fn parse_workspace_uri(raw: Option<&str>) -> Option<String> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let uris: Vec<String> = serde_json::from_str(raw).ok()?;
+    uris.iter().find_map(|uri| normalize_abs_path(uri))
+}
+
+fn apply_conversation_meta(event: &mut UsageEvent, meta: Option<&ConversationMeta>) {
+    let Some(meta) = meta else {
+        return;
+    };
+    if let Some(ref cwd) = meta.cwd {
+        event.cwd = Some(cwd.clone());
+    }
+    if let Some(ref subagent) = meta.subagent {
+        event.subagent = Some(subagent.clone());
     }
 }
 
@@ -332,15 +419,17 @@ fn is_real_file(path: &Path, warnings: &mut u64) -> bool {
     }
 }
 
-fn read_file(path: &Path, session: &str, usage: &mut AgyUsage) {
+fn read_file(path: &Path, session: &str, meta: Option<&ConversationMeta>, usage: &mut AgyUsage) {
     let Some(read) = read_file_from(path, session, 0, None) else {
         usage.warnings += 1;
         return;
     };
     usage.warnings += read.warnings;
-    usage
-        .events
-        .extend(read.events.iter().map(|e| e.to_event(Harness::Agy)));
+    usage.events.extend(read.events.iter().map(|e| {
+        let mut event = e.to_event(Harness::Agy);
+        apply_conversation_meta(&mut event, meta);
+        event
+    }));
 }
 
 fn parse_line(
@@ -362,6 +451,8 @@ fn parse_line(
         harness: Harness::Agy,
         model,
         project: UNATTRIBUTED_PROJECT.to_string(),
+        cwd: None,
+        subagent: None,
         session: session.to_string(),
         timestamp: response.created_at.unwrap_or_default(),
         input,

@@ -25,6 +25,8 @@ fn event(harness: Harness, model: &str, input: u64) -> UsageEvent {
         harness,
         model: model.to_owned(),
         project: "/workspace/demo".to_owned(),
+        cwd: None,
+        subagent: None,
         session: "sess-1".to_owned(),
         timestamp: "2026-01-19T23:00:00Z".to_owned(),
         input,

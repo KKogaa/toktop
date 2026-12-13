@@ -70,6 +70,10 @@ struct AssistantMessage {
     #[serde(rename = "sessionID", default)]
     session_id: Option<String>,
     #[serde(default)]
+    agent: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
     path: Option<MessagePath>,
     #[serde(default)]
     time: Option<MessageTime>,
@@ -239,19 +243,19 @@ fn collect_legacy_cached(
         stats.files_reparsed += 1;
         stats.bytes_parsed += bytes.len() as u64;
         let fallback_session = fallback_session_for_file(file, message_root);
-        let (cached_event, file_warnings) = match parse_message(&bytes, fallback_session.as_deref())
-        {
-            Ok(Some(event)) => {
-                let cached = CachedEvent::from_event(&event);
-                usage.events.push(event);
-                (Some(cached), 0)
-            }
-            Ok(None) => (None, 0),
-            Err(()) => {
-                usage.warnings += 1;
-                (None, 1)
-            }
-        };
+        let (cached_event, file_warnings) =
+            match parse_message(&bytes, fallback_session.as_deref(), None, None) {
+                Ok(Some(event)) => {
+                    let cached = CachedEvent::from_event(&event);
+                    usage.events.push(event);
+                    (Some(cached), 0)
+                }
+                Ok(None) => (None, 0),
+                Err(()) => {
+                    usage.warnings += 1;
+                    (None, 1)
+                }
+            };
         cache.opencode_legacy_files.insert(
             key,
             LegacyFileCache {
@@ -305,11 +309,8 @@ fn collect_db_inner(db_path: &Path) -> (OpencodeUsage, bool) {
         }
     };
 
-    let sql = if schema.has_session_id {
-        "SELECT data, session_id FROM message"
-    } else {
-        "SELECT data, NULL FROM message"
-    };
+    let session_schema = inspect_session_schema(&conn);
+    let sql = build_message_query(schema, session_schema);
 
     let Ok(mut stmt) = conn.prepare(sql) else {
         usage.warnings += 1;
@@ -329,7 +330,14 @@ fn collect_db_inner(db_path: &Path) -> (OpencodeUsage, bool) {
                     continue;
                 };
                 let session_id = row.get::<_, Option<String>>(1).ok().flatten();
-                match parse_message(data.as_bytes(), session_id.as_deref()) {
+                let session_dir = row.get::<_, Option<String>>(2).ok().flatten();
+                let parent_id = row.get::<_, Option<String>>(3).ok().flatten();
+                match parse_message(
+                    data.as_bytes(),
+                    session_id.as_deref(),
+                    session_dir.as_deref(),
+                    parent_id.as_deref(),
+                ) {
                     Ok(Some(event)) => usage.events.push(event),
                     Ok(None) => {}
                     Err(()) => usage.warnings += 1,
@@ -347,8 +355,57 @@ fn collect_db_inner(db_path: &Path) -> (OpencodeUsage, bool) {
     (usage, cacheable)
 }
 
+#[derive(Clone, Copy)]
 struct MessageSchema {
     has_session_id: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct SessionSchema {
+    has_id: bool,
+    has_directory: bool,
+    has_parent_id: bool,
+}
+
+fn build_message_query(msg: MessageSchema, session: SessionSchema) -> &'static str {
+    if !msg.has_session_id {
+        return "SELECT data, NULL, NULL, NULL FROM message";
+    }
+    if !session.has_id {
+        return "SELECT data, session_id, NULL, NULL FROM message";
+    }
+    match (session.has_directory, session.has_parent_id) {
+        (true, true) => {
+            "SELECT m.data, m.session_id, s.directory, s.parent_id FROM message m LEFT JOIN session s ON s.id = m.session_id"
+        }
+        (true, false) => {
+            "SELECT m.data, m.session_id, s.directory, NULL FROM message m LEFT JOIN session s ON s.id = m.session_id"
+        }
+        (false, true) => {
+            "SELECT m.data, m.session_id, NULL, s.parent_id FROM message m LEFT JOIN session s ON s.id = m.session_id"
+        }
+        (false, false) => "SELECT data, session_id, NULL, NULL FROM message",
+    }
+}
+
+fn inspect_session_schema(conn: &Connection) -> SessionSchema {
+    let Ok(mut stmt) = conn.prepare("PRAGMA table_info(session)") else {
+        return SessionSchema::default();
+    };
+    let Ok(names) = stmt.query_map([], |row| row.get::<_, String>(1)) else {
+        return SessionSchema::default();
+    };
+    let mut schema = SessionSchema::default();
+    for name in names.flatten() {
+        if name.eq_ignore_ascii_case("id") {
+            schema.has_id = true;
+        } else if name.eq_ignore_ascii_case("directory") {
+            schema.has_directory = true;
+        } else if name.eq_ignore_ascii_case("parent_id") {
+            schema.has_parent_id = true;
+        }
+    }
+    schema
 }
 
 enum SchemaReadError {
@@ -396,7 +453,7 @@ pub fn collect_legacy(message_root: &Path) -> OpencodeUsage {
             continue;
         };
         let fallback_session = fallback_session_for_file(&file, message_root);
-        match parse_message(&bytes, fallback_session.as_deref()) {
+        match parse_message(&bytes, fallback_session.as_deref(), None, None) {
             Ok(Some(event)) => usage.events.push(event),
             Ok(None) => {}
             Err(()) => usage.warnings += 1,
@@ -446,7 +503,12 @@ fn fallback_session_for_file(file: &Path, message_root: &Path) -> Option<String>
     }
 }
 
-fn parse_message(bytes: &[u8], fallback_session: Option<&str>) -> Result<Option<UsageEvent>, ()> {
+fn parse_message(
+    bytes: &[u8],
+    fallback_session: Option<&str>,
+    session_dir: Option<&str>,
+    parent_id: Option<&str>,
+) -> Result<Option<UsageEvent>, ()> {
     let raw: RawRole = serde_json::from_slice(bytes).map_err(|_| ())?;
     if raw.role.as_deref() != Some("assistant") {
         return Ok(None);
@@ -466,11 +528,18 @@ fn parse_message(bytes: &[u8], fallback_session: Option<&str>) -> Result<Option<
         Some(provider) if !model_id.contains('/') => format!("{provider}/{model_id}"),
         _ => model_id,
     };
-    let project = msg
-        .path
-        .and_then(|p| p.cwd)
-        .filter(|cwd| !cwd.is_empty())
-        .unwrap_or_default();
+    let msg_cwd = msg.path.and_then(|p| p.cwd).filter(|cwd| !cwd.is_empty());
+    let cwd = msg_cwd
+        .clone()
+        .or_else(|| session_dir.filter(|d| !d.is_empty()).map(str::to_owned));
+    let project = msg_cwd.unwrap_or_default();
+    let subagent = if parent_id.is_some_and(|p| !p.is_empty()) {
+        msg.agent
+            .filter(|a| !a.is_empty())
+            .or_else(|| msg.mode.filter(|m| !m.is_empty()))
+    } else {
+        None
+    };
     let session = msg
         .session_id
         .filter(|s| !s.is_empty())
@@ -490,6 +559,8 @@ fn parse_message(bytes: &[u8], fallback_session: Option<&str>) -> Result<Option<
         harness: Harness::Opencode,
         model,
         project,
+        cwd,
+        subagent,
         session,
         timestamp,
         input: tokens.input,

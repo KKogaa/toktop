@@ -43,7 +43,16 @@ struct Line {
     #[serde(default)]
     cwd: Option<String>,
     #[serde(default)]
+    agent_type: Option<String>,
+    #[serde(default)]
     message: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubagentMeta {
+    #[serde(default)]
+    agent_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -98,11 +107,12 @@ pub(crate) fn collect_cached(
             continue;
         };
         let stamp = FileStamp::from_metadata(&meta);
+        let subagent_stamp = subagent_meta_stamp(file);
 
         let unchanged = cache
             .claude_files
             .get(&key)
-            .is_some_and(|cached| cached.stamp == stamp);
+            .is_some_and(|cached| cached.stamp == stamp && cached.subagent_stamp == subagent_stamp);
         if unchanged {
             stats.files_reused += 1;
             continue;
@@ -110,6 +120,7 @@ pub(crate) fn collect_cached(
 
         let can_append = cache.claude_files.get(&key).is_some_and(|cached| {
             cached.stamp.ino == stamp.ino
+                && cached.subagent_stamp == subagent_stamp
                 && stamp.size > cached.stamp.size
                 && cached.offset == cached.stamp.size
         });
@@ -136,6 +147,7 @@ pub(crate) fn collect_cached(
                 size: read.end_offset,
                 ..stamp
             };
+            entry.subagent_stamp = subagent_stamp;
             stats.files_incremental += 1;
             stats.bytes_parsed += read.bytes_read;
             cache.mark_dirty();
@@ -152,6 +164,7 @@ pub(crate) fn collect_cached(
                         size: read.end_offset,
                         ..stamp
                     },
+                    subagent_stamp,
                     offset: read.complete_offset,
                     entries: read.entries,
                     warnings: read.warnings,
@@ -201,6 +214,19 @@ struct FileRead {
     complete_offset: u64,
 }
 
+fn subagent_for_file(path: &Path) -> Option<String> {
+    let meta_path = path.with_extension("meta.json");
+    let bytes = fs::read(meta_path).ok()?;
+    let meta: SubagentMeta = serde_json::from_slice(&bytes).ok()?;
+    meta.agent_type.filter(|t| !t.is_empty())
+}
+
+fn subagent_meta_stamp(path: &Path) -> Option<FileStamp> {
+    fs::metadata(path.with_extension("meta.json"))
+        .ok()
+        .map(|meta| FileStamp::from_metadata(&meta))
+}
+
 fn read_file_from(
     path: &Path,
     project: &str,
@@ -211,6 +237,7 @@ fn read_file_from(
     if start_offset > 0 {
         file.seek(SeekFrom::Start(start_offset)).ok()?;
     }
+    let file_subagent = subagent_for_file(path);
     let mut reader = BufReader::new(file);
     let mut line = Vec::new();
     let mut entries = Vec::new();
@@ -233,7 +260,7 @@ fn read_file_from(
             complete_offset += n;
             continue;
         }
-        match parse_line(&line, project) {
+        match parse_line(&line, project, file_subagent.as_deref()) {
             Ok(Some((key, event))) => {
                 complete_offset += n;
                 if seen.insert(key.clone()) {
@@ -309,6 +336,7 @@ fn read_file(
         usage.warnings += 1;
         return;
     };
+    let file_subagent = subagent_for_file(path);
     let mut reader = BufReader::new(file);
     let mut line = Vec::new();
     loop {
@@ -324,7 +352,7 @@ fn read_file(
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        match parse_line(&line, &project) {
+        match parse_line(&line, &project, file_subagent.as_deref()) {
             Ok(Some((key, event))) => {
                 if seen.insert(key) {
                     usage.events.push(event);
@@ -346,7 +374,11 @@ struct DedupKey {
 
 /// Parse one transcript line into `(dedup key, event)`, `None` for lines without
 /// usage, or an error for malformed or unusable assistant lines.
-fn parse_line(line: &[u8], project: &str) -> Result<Option<(DedupKey, UsageEvent)>, ()> {
+fn parse_line(
+    line: &[u8],
+    project: &str,
+    file_subagent: Option<&str>,
+) -> Result<Option<(DedupKey, UsageEvent)>, ()> {
     let parsed: Line = serde_json::from_slice(line).map_err(|_| ())?;
     if parsed.r#type.as_deref() != Some("assistant") {
         return Ok(None);
@@ -364,6 +396,12 @@ fn parse_line(line: &[u8], project: &str) -> Result<Option<(DedupKey, UsageEvent
     let model = message.model.filter(|model| !model.is_empty()).ok_or(())?;
     let id = message.id.filter(|id| !id.is_empty()).ok_or(())?;
     let request_id = parsed.request_id.filter(|id| !id.is_empty()).ok_or(())?;
+    let cwd = parsed.cwd.filter(|cwd| !cwd.is_empty());
+    let resolved_project = cwd.clone().unwrap_or_else(|| project.to_string());
+    let subagent = parsed
+        .agent_type
+        .filter(|t| !t.is_empty())
+        .or_else(|| file_subagent.map(str::to_owned));
     Ok(Some((
         DedupKey {
             message_id: id,
@@ -372,10 +410,9 @@ fn parse_line(line: &[u8], project: &str) -> Result<Option<(DedupKey, UsageEvent
         UsageEvent {
             harness: Harness::ClaudeCode,
             model,
-            project: parsed
-                .cwd
-                .filter(|cwd| !cwd.is_empty())
-                .unwrap_or_else(|| project.to_string()),
+            project: resolved_project,
+            cwd,
+            subagent,
             session: parsed.session_id.unwrap_or_default(),
             timestamp: parsed.timestamp.unwrap_or_default(),
             input: token_usage.input_tokens,

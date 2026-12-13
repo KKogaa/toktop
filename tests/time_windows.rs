@@ -16,6 +16,8 @@ fn make_event(harness: Harness, model: &str, timestamp: &str, input: u64) -> Usa
         harness,
         model: model.to_string(),
         project: "/workspace/demo".to_string(),
+        cwd: None,
+        subagent: None,
         session: "sess-1".to_string(),
         timestamp: timestamp.to_string(),
         input,

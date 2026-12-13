@@ -210,6 +210,8 @@ fn limit_threshold_skips_harness_and_falls_back() {
             harness: Harness::ClaudeCode,
             model: "opus".to_owned(),
             project: "toktop".to_owned(),
+            cwd: None,
+            subagent: None,
             session: "s1".to_owned(),
             timestamp: "2026-12-01T11:59:00Z".to_owned(),
             input: 10_000,

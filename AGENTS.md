@@ -11,7 +11,7 @@ Backlog: GitHub Project **toktop** (owner `KKogaa`), issues in `KKogaa/toktop`.
 |---|---|
 | Install toolchain | `rustup show` (reads `rust-toolchain.toml`, 1.81.0) |
 | Dev (dashboard) | `cargo run` / `cargo run -- --interval 5` |
-| Dev (report) | `cargo run -- quota [--json] [--offline]` / `cargo run -- models [--json] [--all] [--refresh] [--window 7d] [--offline]` / `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` / `cargo run -- projects --json` / `cargo run -- sessions --project <name> --json` / `cargo run -- route --json` / `cargo run -- ao [--json] [--project <id>] [--include-terminated] [--window 7d]` / `cargo run -- status` |
+| Dev (report) | `cargo run -- quota [--json] [--offline]` / `cargo run -- models [--json] [--all] [--refresh] [--window 7d] [--offline]` / `cargo run -- summary` / `cargo run -- summary --json` / `cargo run -- summary --window 5h` / `cargo run -- projects --json` / `cargo run -- sessions --project <name> --json` / `cargo run -- cost [--json] [--window 30d] [--cwd <abs-path>]` / `cargo run -- route --json` / `cargo run -- ao [--json] [--project <id>] [--include-terminated] [--window 7d]` / `cargo run -- status` |
 | Format | `cargo fmt --all` (CI: `cargo fmt --all --check`) |
 | Lint | `cargo clippy --all-targets --locked -- -D warnings` |
 | Test | `cargo test --locked` |
@@ -25,6 +25,7 @@ clippy, test and release build on every PR and on pushes to `main`.
 - `src/main.rs` — thin binary: parse args, call `cli::run`.
 - `src/lib.rs` — library root; shared by the binary and `tests/`.
 - `src/cli.rs` — clap commands and text/JSON report output.
+- `src/cost.rs` — `toktop cost` per-cwd usage/cost report (canonicalized cwd, subfolder prefix filter, harness/model/subagent grouping, JSON and human table).
 - `src/tui/` — ratatui dashboard, one file per view (`home.rs` quota cockpit = default view, fed by `App.quota` from the `Refresher`; `overview.rs` shared token/empty-state helpers, `projects.rs`, `sessions.rs` (newest first across a repo's worktrees, details line for the selected row), `headroom.rs` (quota gauges from `App::quota` next to fleet-route state, mismatch flags, output-token meter only where fleet-models.json sets a limit), `route.rs` role list with `+N more`, Enter opens the full chain with skip reasons, `ao.rs` Agent Orchestrator sessions list with Enter drill-down into full session details)
   plus `chrome.rs` (shared header with window tabs, footer key strip that drops low-rank keys first), `theme.rs` (semantic `Tone` styles, no colour literals in views, `NO_COLOR` aware), `widgets.rs` (pure `gauge_line`), `exhausted.rs` (home 0%-left suggestion: `m` stages `fleet-route mark <key> exhausted`, `y`/Enter confirms through `MarkRunner`), `help.rs` (overlay built from `KEYMAP`) and `refresh.rs` (background per-harness refresh collector and stale-marker merge); `mod.rs`
   holds the `KEYMAP` table (`1`-`5`/`[`/`]` window in any view, `p` projects, `w` worktrees apart/rolled up (projects), `j`/`k`/`Up`/`Down` select, `Enter` drill into models/sessions/details, `h` headroom, `r` route preview, `a` ao sessions, `?` help overlay (Esc/`?` closes), `q`/Esc

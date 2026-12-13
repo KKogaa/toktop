@@ -40,6 +40,8 @@ fn event(harness: Harness, model: &str, hours_ago: i64, output: u64) -> UsageEve
         harness,
         model: model.to_owned(),
         project: "/workspace/demo".to_owned(),
+        cwd: None,
+        subagent: None,
         session: "sess-1".to_owned(),
         timestamp: ts(hours_ago),
         input: 1,
