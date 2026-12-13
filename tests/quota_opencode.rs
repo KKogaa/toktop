@@ -6,15 +6,22 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 use tempfile::TempDir;
-use toktop::quota::opencode::{parse_quota_json, read_report, OpencodeQuota, SOURCE, ZAI_SOURCE};
+use toktop::quota::opencode::{
+    self, parse_quota_json, OpencodeQuota, OpencodeReport, SOURCE, ZAI_SOURCE,
+};
 use toktop::quota::{
     write_table, CommandOutput, CommandRunner, QuotaConfig, QuotaEngine, QuotaProvider,
     QuotaReport, QuotaWindow, RunError,
 };
+use toktop::settings::Settings;
 use toktop::sources::{Harness, Roots};
 use toktop::status;
 use toktop::tui::home;
 use toktop::usage::{now_ms, parse_timestamp_ms};
+
+fn read_report(db: &std::path::Path, now: i64) -> Result<Option<OpencodeReport>, String> {
+    opencode::read_report(db, now, Settings::bundled().opencode_lookback)
+}
 
 /// z.ai writes its reset text in UTC+8, so 15:00:39 there is 07:00:39 UTC.
 const RESET_TEXT: &str = "2026-12-01 15:00:39";

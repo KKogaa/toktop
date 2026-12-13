@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use toktop::cache::{cache_path, resolve_cache_path, CACHE_VERSION};
+use toktop::settings::Settings;
 use toktop::sources::{self, claude, Harness, Roots};
-use toktop::tui::refresh::{LiveCache, CACHE_SAVE_INTERVAL};
+use toktop::tui::refresh::LiveCache;
 use toktop::usage::UsageTotals;
 
 const TS: &str = "2025-12-31T22:00:00.000Z";
@@ -587,7 +588,8 @@ fn dashboard_refreshes_write_the_cache_once_and_parse_only_appended_bytes() {
     let first = claude_line("msg-0", "req-0", 100, 10);
     fs::write(&transcript, &first).unwrap();
 
-    let mut live = LiveCache::open(roots.clone(), CACHE_SAVE_INTERVAL);
+    let save_every = Settings::bundled().cache_save_interval;
+    let mut live = LiveCache::open(roots.clone(), save_every);
     let start = Instant::now();
     let (_, cold) = live.refresh(start);
     assert_eq!(cold.bytes_parsed, first.len() as u64);
@@ -601,12 +603,12 @@ fn dashboard_refreshes_write_the_cache_once_and_parse_only_appended_bytes() {
     }
     assert_eq!(live.writes(), 1);
 
-    let (_, stats) = live.refresh(start + CACHE_SAVE_INTERVAL);
+    let (_, stats) = live.refresh(start + save_every);
     assert_eq!(stats.bytes_parsed, 0);
     assert_eq!(live.writes(), 2);
 
     append(&transcript, &claude_line("msg-11", "req-11", 100, 10));
-    live.refresh(start + CACHE_SAVE_INTERVAL + Duration::from_secs(2));
+    live.refresh(start + save_every + Duration::from_secs(2));
     live.flush();
     assert_eq!(live.writes(), 3);
     let (saved, saved_stats) = sources::collect_with_stats(&roots);

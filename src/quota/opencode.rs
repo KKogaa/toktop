@@ -13,11 +13,13 @@
 
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde::Deserialize;
 
 use super::runner::{CommandRunner, RunError};
 use super::{FetchOutcome, QuotaProvider, QuotaSnapshot, QuotaWindow, WindowQuota, FETCH_TIMEOUT};
+use crate::settings::Settings;
 use crate::sources::opencode::{db_path, open_read_only};
 use crate::sources::{Harness, Roots};
 use crate::usage::{now_ms, parse_timestamp_ms};
@@ -32,12 +34,12 @@ const GROUP: &str = "z.ai";
 const ZAI_UTC_OFFSET_MS: i64 = 8 * 3_600_000;
 const RESET_MARKER: &str = "reset at ";
 const STAMP_LEN: usize = "2026-12-01 15:00:39".len();
-const LOOKBACK_MS: i64 = 8 * 86_400_000;
 
 #[derive(Debug)]
 pub struct OpencodeQuota {
     /// Program to run; `zai-usage` unless a test points it at a fake.
     pub program: String,
+    lookback: Duration,
     last: Mutex<Option<QuotaSnapshot>>,
 }
 
@@ -45,7 +47,19 @@ impl Default for OpencodeQuota {
     fn default() -> Self {
         Self {
             program: "zai-usage".to_owned(),
+            lookback: Settings::bundled().opencode_lookback,
             last: Mutex::new(None),
+        }
+    }
+}
+
+impl OpencodeQuota {
+    /// The provider with the lookback from the user's `config.toml`; bundled if it is invalid.
+    pub fn from_roots(roots: &Roots) -> Self {
+        let settings = Settings::load(roots).unwrap_or_else(|_| Settings::bundled());
+        Self {
+            lookback: settings.opencode_lookback,
+            ..Self::default()
         }
     }
 }
@@ -264,8 +278,13 @@ fn build(limits: &[RateLimit], warnings: u64, now_ms: i64) -> OpencodeReport {
     }
 }
 
-/// Read the rate-limit errors from `db`, as of `now_ms`. `Ok(None)` when there is no database.
-pub fn read_report(db: &Path, now_ms: i64) -> Result<Option<OpencodeReport>, String> {
+/// Read the rate-limit errors newer than `lookback` from `db`, as of `now_ms`. `Ok(None)` when
+/// there is no database.
+pub fn read_report(
+    db: &Path,
+    now_ms: i64,
+    lookback: Duration,
+) -> Result<Option<OpencodeReport>, String> {
     if !db.exists() {
         return Ok(None);
     }
@@ -277,7 +296,7 @@ pub fn read_report(db: &Path, now_ms: i64) -> Result<Option<OpencodeReport>, Str
         )
         .map_err(|e| format!("unsupported opencode.db schema: {e}"))?;
     let rows = stmt
-        .query_map([now_ms.saturating_sub(LOOKBACK_MS)], |row| {
+        .query_map([since_ms(now_ms, lookback)], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })
         .map_err(|e| format!("cannot read opencode.db: {e}"))?;
@@ -291,6 +310,10 @@ pub fn read_report(db: &Path, now_ms: i64) -> Result<Option<OpencodeReport>, Str
     }
     limits.sort_by_key(|limit| std::cmp::Reverse(limit.created_at_ms));
     Ok(Some(build(&limits, warnings, now_ms)))
+}
+
+fn since_ms(now_ms: i64, lookback: Duration) -> i64 {
+    now_ms.saturating_sub(i64::try_from(lookback.as_millis()).unwrap_or(i64::MAX))
 }
 
 impl QuotaProvider for OpencodeQuota {
@@ -343,7 +366,7 @@ impl QuotaProvider for OpencodeQuota {
         snaps: &mut Vec<QuotaSnapshot>,
         now_ms: i64,
     ) -> Result<(), String> {
-        let Some(report) = read_report(&db_path(&roots.home), now_ms)? else {
+        let Some(report) = read_report(&db_path(&roots.home), now_ms, self.lookback)? else {
             return Ok(());
         };
         let Some(newest_429) = report.newest_live_created_ms else {

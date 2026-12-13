@@ -12,7 +12,7 @@ use ratatui::Terminal;
 use toktop::cli::Cli;
 use toktop::fleet::FleetPaths;
 use toktop::sources::{CollectedSource, Harness, Roots, Status};
-use toktop::tui::refresh::{self, Collector, HarnessRefresh, DEFAULT_REFRESH_SECS};
+use toktop::tui::refresh::{self, Collector, HarnessRefresh, LiveCache, DEFAULT_REFRESH_SECS};
 use toktop::tui::{self, App, View};
 use toktop::usage::{parse_timestamp_ms, UsageEvent};
 
@@ -147,7 +147,11 @@ fn new_usage_written_to_disk_appears_on_next_refresh_without_keypress() {
         view: toktop::tui::View::Models,
         ..App::default()
     };
-    let mut collector = Collector::new(roots.clone(), Duration::from_secs(5));
+    let mut collector = Collector::new(
+        roots.clone(),
+        Duration::from_secs(5),
+        Duration::from_secs(60),
+    );
 
     let t0 = Instant::now();
     assert!(collector.start_if_due(t0));
@@ -178,6 +182,33 @@ fn new_usage_written_to_disk_appears_on_next_refresh_without_keypress() {
         "projects view did not reflect refreshed usage:\n{projects_after}"
     );
     assert!(app.stale.is_empty());
+}
+
+#[test]
+fn dropping_the_collector_saves_what_the_save_interval_held_back() {
+    let home = tempfile::tempdir().unwrap();
+    let projects_dir = home.path().join(".claude").join("projects").join("demo");
+    fs::create_dir_all(&projects_dir).unwrap();
+    let transcript = projects_dir.join("session.jsonl");
+    fs::write(&transcript, format!("{}\n", claude_line("1", 100))).unwrap();
+    let roots = Roots {
+        home: home.path().to_path_buf(),
+    };
+    let save_every = Duration::from_secs(3600);
+    let mut collector = Collector::new(roots.clone(), Duration::from_secs(5), save_every);
+    let t0 = Instant::now();
+    assert!(collector.start_if_due(t0));
+    wait_for_finish(&mut collector, t0);
+    let mut file = OpenOptions::new().append(true).open(&transcript).unwrap();
+    writeln!(file, "{}", claude_line("2", 250)).unwrap();
+    let t1 = t0 + Duration::from_secs(5);
+    assert!(collector.start_if_due(t1));
+    wait_for_finish(&mut collector, t1);
+
+    drop(collector);
+
+    let (_, stats) = LiveCache::open(roots, save_every).refresh(Instant::now());
+    assert_eq!(stats.bytes_parsed, 0);
 }
 
 fn screen_for(app: &mut App, harness: Harness, width: u16, roots: &Roots) -> String {

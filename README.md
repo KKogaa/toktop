@@ -93,6 +93,18 @@ refresh_interval_seconds = 30
 ```
 Omitted values use the bundled defaults; both values must be positive.
 
+### Cache and scan settings
+The same file sets how often the dashboard saves its usage cache (it also saves on quit) and how
+far back `opencode.db` is searched for z.ai rate-limit errors:
+```toml
+[cache]
+save_interval_seconds = 60
+
+[opencode]
+limit_lookback_days = 8
+```
+Both values must be positive.
+
 ## Quota left
 
 `toktop quota` prints Claude Code's 5h and weekly % used, % left, reset time (local) and the

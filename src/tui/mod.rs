@@ -13,6 +13,7 @@ use crate::fleet::{
     FleetPaths, Headroom, MarkRunner, RoutePreview, RouteSettings, SystemMarkRunner,
 };
 use crate::quota::{QuotaSnapshot, Refresher};
+use crate::settings::Settings;
 use crate::sources::{CollectedSource, Harness, Roots};
 use crate::usage::{now_ms, Window};
 
@@ -651,16 +652,22 @@ pub fn run(
     offline: bool,
 ) -> anyhow::Result<()> {
     let route_settings = RouteSettings::load(roots)?;
+    let settings = Settings::load(roots).map_err(anyhow::Error::msg)?;
+    let mut collector =
+        refresh::Collector::new(roots.clone(), interval, settings.cache_save_interval);
     let mut terminal = ratatui::init();
     let result = event_loop(
         &mut terminal,
         roots,
         interval,
+        &mut collector,
         quota,
         offline,
         route_settings,
     );
     ratatui::restore();
+    // Dropping saves the cache, waiting for a running pass: only after the screen is back.
+    drop(collector);
     result
 }
 
@@ -668,6 +675,7 @@ fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
     roots: &Roots,
     interval: Duration,
+    collector: &mut refresh::Collector,
     quota: Option<&Refresher>,
     offline: bool,
     route_settings: RouteSettings,
@@ -681,7 +689,6 @@ fn event_loop(
         ao_store: ao_refresher.latest(),
         ..App::default()
     };
-    let mut collector = refresh::Collector::new(roots.clone(), interval);
     let route_refresher = refresh::RouteRefresher::spawn(
         roots.clone(),
         fleet_paths.clone(),

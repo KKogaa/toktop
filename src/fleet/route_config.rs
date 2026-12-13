@@ -32,6 +32,8 @@ struct RequiredRouteSettings {
 #[serde(default, deny_unknown_fields)]
 struct UserFile {
     route: Option<UserRouteSettings>,
+    cache: serde::de::IgnoredAny,
+    opencode: serde::de::IgnoredAny,
 }
 
 #[derive(Default, Deserialize)]
@@ -81,7 +83,7 @@ impl RouteSettings {
     }
 }
 
-fn resolve_config_path(roots: &Roots, xdg_config_home: Option<OsString>) -> PathBuf {
+pub(crate) fn resolve_config_path(roots: &Roots, xdg_config_home: Option<OsString>) -> PathBuf {
     xdg_config_home
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)

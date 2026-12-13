@@ -24,8 +24,6 @@ pub struct HarnessRefresh {
     pub result: Result<CollectedSource, String>,
 }
 
-pub const CACHE_SAVE_INTERVAL: Duration = Duration::from_secs(60);
-
 pub struct LiveCache {
     roots: Roots,
     path: PathBuf,
@@ -87,7 +85,7 @@ impl LiveCache {
 }
 
 pub fn collect_all(roots: &Roots) -> Vec<HarnessRefresh> {
-    let mut live = LiveCache::open(roots.clone(), CACHE_SAVE_INTERVAL);
+    let mut live = LiveCache::open(roots.clone(), Duration::MAX);
     let (results, _) = live.refresh(Instant::now());
     live.flush();
     results
@@ -229,14 +227,14 @@ pub struct Collector {
 type SharedCache = Arc<Mutex<Option<LiveCache>>>;
 
 impl Collector {
-    pub fn new(roots: Roots, interval: Duration) -> Self {
+    pub fn new(roots: Roots, interval: Duration, save_every: Duration) -> Self {
         let live = SharedCache::default();
         let shared = Arc::clone(&live);
         let mut collector = Self::with_fn(interval, move || {
             shared
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .get_or_insert_with(|| LiveCache::open(roots.clone(), CACHE_SAVE_INTERVAL))
+                .get_or_insert_with(|| LiveCache::open(roots.clone(), save_every))
                 .refresh(Instant::now())
                 .0
         });
