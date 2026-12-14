@@ -1,11 +1,14 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use tempfile::TempDir;
 
 fn run(home: &Path, extra_env: &[(&str, &str)]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_toktop"));
+    let mut cmd = toktop_bin::toktop();
     cmd.arg("status")
         .env("HOME", home)
         .env("PATH", home.join("empty-bin"))

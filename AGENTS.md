@@ -72,7 +72,7 @@ for an example.
   from `config.toml` `copilot.github_user`). `QuotaEngine` fetches what is due,
   keeps the last good snapshot and last attempt in `quota.json` (`store.rs`) and marks stale;
   `Refresher` runs it on a background thread; `runner.rs` is the injectable `CommandRunner`
-  (null stdin, timeout then kill). Tests use a fake runner or a fake `claude` on PATH, never the real one.
+  (null stdin, no display or browser, own process group killed on timeout). Fetches take a per-harness lock so only one instance runs them. Tests use a fake runner or a fake `claude`/`agy` on PATH, never the real one; they start the binary only through `tests/common/toktop_bin.rs`.
 - `src/models/` — available models per coding subscription (`toktop models`, ADR 0004). `parse.rs`
   parses `agy models` (`<id>\t<display name>`) and `opencode models [provider]` (`provider/model`),
   `store.rs` caches lists under `$XDG_CACHE_HOME/toktop/models.json` (24h TTL, `--refresh`,

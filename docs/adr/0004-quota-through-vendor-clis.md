@@ -74,11 +74,17 @@ Rules every quota and model-list provider follows:
    there's no fresh snapshot). Model lists refresh at most once every 24 hours (unless `--refresh`
    is passed). The interval is a setting, not a hard-coded constant.
 3. **10 s timeout, then kill.** A command still running after 10 s is killed and reaped, and
-   the fetch counts as failed.
+   the fetch counts as failed. Each command runs in its own process group and the whole group is
+   killed, so nothing it started survives. If toktop itself dies first, the kernel kills the
+   command (`PR_SET_PDEATHSIG`; processes the command started are not covered in that case).
 4. **stdin closed.** Interactive commands get a null stdin, so a login or confirmation prompt can't
    hang them; `curl -K -` receives its fixed header config on a piped stdin that is written and
    closed immediately so it cannot hang either. stdout and stderr are captured, never passed to the
    terminal.
+   **No browser.** A vendor CLI that believes it is signed out tries to open one, so commands run
+   without `DISPLAY`/`WAYLAND_DISPLAY`, with `BROWSER=true` and `XDG_CURRENT_DESKTOP=X-Generic` (so
+   `xdg-open` honours `BROWSER`). A command that prints a sign-in link is reported as needing a
+   login.
 5. **Last good result kept, with its as-of time.** A failed fetch (binary missing, timeout,
    non-zero exit, login needed, unparseable output) keeps the previous snapshot, marks it
    stale and shows the error. A snapshot older than 3× the interval is stale even without an
@@ -99,7 +105,9 @@ Rules every quota and model-list provider follows:
    its cache and skips the fetch while the last attempt, successful or not, is younger than the
    interval (unless `--refresh` is passed to `toktop models` or `--include-terminated` upgrades a
    non-terminated `ao` cache). So several toktop windows don't multiply calls, and a missing binary
-   or an expired login isn't retried, with a 10 s wait, on every start.
+   or an expired login isn't retried, with a 10 s wait, on every start. Quota fetches also take a
+   non-blocking per-harness lock (`quota.<harness>.lock`, next to `quota.json`), so only one runs
+   at a time; other instances serve the cache.
 8. **Read only what's needed.** Parse only the required keys; never read, store or print account,
    OAuth, API key or token fields from `~/.claude.json`, the agy output, `zai-usage`, OpenCode's
    `auth.json`, GitHub Copilot `/copilot_internal/user` or `gh auth token`, or `ao project get --json` (`.config.env`).

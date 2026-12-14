@@ -1,7 +1,10 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -110,7 +113,7 @@ fn write_agy_summaries_db(home: &Path, variant: &str, rows: &[(&str, &str, &str,
 }
 
 fn run_cli(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_toktop"))
+    toktop_bin::toktop()
         .args(args)
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))

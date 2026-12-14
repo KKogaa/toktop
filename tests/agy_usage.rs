@@ -1,6 +1,8 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use toktop::cli::summary;
 use toktop::sources::{self, agy, Harness, Roots, Status};
@@ -324,7 +326,7 @@ fn detection_does_not_read_transcripts_but_summary_does() {
 #[test]
 fn cli_summary_reports_agy_totals_and_warnings_in_text_and_json() {
     let home = fixture_home();
-    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let output = toktop_bin::toktop()
         .env("HOME", home.path())
         .arg("summary")
         .output()
@@ -343,7 +345,7 @@ fn cli_summary_reports_agy_totals_and_warnings_in_text_and_json() {
     assert!(text.contains("gemini-3-flash"));
     assert!(text.contains("2 malformed or unreadable input warnings"));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let output = toktop_bin::toktop()
         .env("HOME", home.path())
         .args(["summary", "--json"])
         .output()
@@ -386,7 +388,7 @@ fn missing_agy_dirs_shows_not_found() {
     assert!(agy_status.usage.is_empty());
     assert_eq!(agy_status.warnings, 0);
 
-    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let output = toktop_bin::toktop()
         .env("HOME", home.path())
         .arg("summary")
         .output()

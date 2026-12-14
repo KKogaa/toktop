@@ -1,6 +1,8 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -251,7 +253,7 @@ fn summary_projects_and_sessions_cli_include_copilot() {
     drop(conn);
 
     let run = |args: &[&str]| -> Value {
-        let out = Command::new(env!("CARGO_BIN_EXE_toktop"))
+        let out = toktop_bin::toktop()
             .args(args)
             .env("HOME", home.path())
             .env("XDG_CONFIG_HOME", home.path().join(".config"))

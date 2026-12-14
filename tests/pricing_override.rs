@@ -1,7 +1,10 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
@@ -184,7 +187,7 @@ fn write_home(home: &Path) {
 }
 
 fn run_summary(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_toktop"))
+    toktop_bin::toktop()
         .arg("summary")
         .args(args)
         .env("HOME", home)

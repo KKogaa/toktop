@@ -1,6 +1,8 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::str::FromStr;
 
 use rusqlite::Connection;
@@ -495,7 +497,7 @@ fn cli_summary_window_flag_filters_events_and_default_shows_all_five() {
     fs::write(claude_dir.join("session.jsonl"), lines).unwrap();
 
     // No --window flag: all five windows shown.
-    let all_out = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let all_out = toktop_bin::toktop()
         .env("HOME", home.path())
         .args(["summary", "--json"])
         .output()
@@ -517,7 +519,7 @@ fn cli_summary_window_flag_filters_events_and_default_shows_all_five() {
     assert_eq!(windows[4]["totals"]["input"], 1023);
 
     // --window 5h: only the last 5h event is totaled.
-    let h5_out = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let h5_out = toktop_bin::toktop()
         .env("HOME", home.path())
         .args(["summary", "--window", "5h", "--json"])
         .output()
@@ -531,7 +533,7 @@ fn cli_summary_window_flag_filters_events_and_default_shows_all_five() {
     assert_eq!(h5_json["harnesses"][0]["usage"][0]["input"], 123);
 
     // Plain text table with no --window shows all five windows.
-    let text_out = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let text_out = toktop_bin::toktop()
         .env("HOME", home.path())
         .arg("summary")
         .output()
@@ -549,7 +551,7 @@ fn cli_summary_window_flag_filters_events_and_default_shows_all_five() {
 #[test]
 fn cli_invalid_window_exits_with_code_2_and_lists_valid_windows() {
     let home = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let output = toktop_bin::toktop()
         .env("HOME", home.path())
         .args(["summary", "--window", "3x"])
         .output()
