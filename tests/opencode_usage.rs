@@ -1,6 +1,8 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use rusqlite::Connection;
 use toktop::cli::summary;
@@ -285,7 +287,7 @@ fn unknown_sqlite_schema_reports_unsupported_schema_with_hint() {
     assert!(oc.usage.is_empty());
     assert!(oc.hint.as_deref().is_some_and(|h| h.contains("message")));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let output = toktop_bin::toktop()
         .env("HOME", home.path())
         .arg("summary")
         .output()
@@ -295,7 +297,7 @@ fn unknown_sqlite_schema_reports_unsupported_schema_with_hint() {
     assert!(text.contains("opencode     unsupported schema"));
     assert!(text.contains("hint:"));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let output = toktop_bin::toktop()
         .env("HOME", home.path())
         .args(["summary", "--json"])
         .output()
@@ -403,7 +405,7 @@ fn cli_summary_reports_opencode_db_totals_in_text_and_json() {
     let db_path = opencode_dir(home.path()).join("opencode.db");
     create_sample_db(&db_path);
 
-    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let output = toktop_bin::toktop()
         .env("HOME", home.path())
         .arg("summary")
         .output()
@@ -415,7 +417,7 @@ fn cli_summary_reports_opencode_db_totals_in_text_and_json() {
     assert!(text.contains("anthropic/claude-sonnet-4"));
     assert!(text.contains("1 malformed or unreadable input warnings"));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let output = toktop_bin::toktop()
         .env("HOME", home.path())
         .args(["summary", "--json"])
         .output()

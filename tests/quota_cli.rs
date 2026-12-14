@@ -1,7 +1,10 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::Value;
 use tempfile::TempDir;
@@ -10,7 +13,7 @@ const FIXTURE: &str = "tests/fixtures/quota/claude-full.json";
 
 /// Run `toktop` with an isolated HOME and a PATH holding only `bin` (a fake `claude`).
 fn run(home: &Path, bin: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_toktop"))
+    toktop_bin::toktop()
         .args(args)
         .env("HOME", home)
         .env("PATH", bin)

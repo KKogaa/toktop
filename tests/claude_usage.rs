@@ -1,5 +1,7 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::fs;
-use std::process::Command;
 
 use toktop::cli::summary;
 use toktop::sources::{self, claude, Harness, Roots, Status};
@@ -295,7 +297,7 @@ fn summary_reports_claude_usage_in_text_and_json() {
 #[test]
 fn cli_summary_reports_totals_and_warnings() {
     let home = fixture_home();
-    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let output = toktop_bin::toktop()
         .env("HOME", home.path())
         .arg("summary")
         .output()
@@ -312,7 +314,7 @@ fn cli_summary_reports_totals_and_warnings() {
     assert_eq!(opus[1..6], ["110", "220", "440", "330", "80.0%"], "{text}");
     assert!(text.contains("1 malformed or unreadable input warnings"));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let output = toktop_bin::toktop()
         .env("HOME", home.path())
         .args(["summary", "--json"])
         .output()

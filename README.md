@@ -120,6 +120,8 @@ fetch has been cached.
 OpenCode runs `zai-usage --json` the same way for z.ai's 5h and weekly % used and reset times,
 falling back to the offline z.ai 429 "exhausted until" rows of the last 8 days in `opencode.db` when `zai-usage` is
 unavailable or fails (or when a fresher 429 beats an older snapshot).
+Vendor CLIs never get to open a browser: they run without a display, with a no-op `BROWSER`, and a
+signed-out CLI shows as needing a login. Only one instance fetches a given harness at a time.
 `--offline` never starts any process. See [ADR 0004](docs/adr/0004-quota-through-vendor-clis.md).
 Copilot premium requests are fetched from GitHub with `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`,
 `GITHUB_TOKEN`, or `gh auth token`. Optionally set `[copilot].github_user` in

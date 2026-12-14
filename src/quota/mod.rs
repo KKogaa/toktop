@@ -12,6 +12,7 @@ mod report;
 pub mod runner;
 mod store;
 
+use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -284,41 +285,74 @@ impl QuotaEngine {
     /// Blocks for up to [`FETCH_TIMEOUT`] per provider that needs a fetch.
     pub fn refresh(&self, now_ms: i64) -> Vec<QuotaSnapshot> {
         let path = self.roots.quota_cache_path();
-        let mut out = Vec::new();
-        for provider in &self.providers {
-            let mut store = Store::load(&path);
+        self.providers
+            .iter()
+            .flat_map(|provider| {
+                let entry = self.refresh_entry(provider.as_ref(), &path, now_ms);
+                self.resolve(provider.as_ref(), Some(&entry), now_ms)
+            })
+            .collect()
+    }
+
+    fn refresh_entry(&self, provider: &dyn QuotaProvider, path: &Path, now_ms: i64) -> StoreEntry {
+        let entry = Store::load(path)
+            .entry(provider.harness())
+            .cloned()
+            .unwrap_or_default();
+        if !self.fetch_due(provider, &entry, now_ms) {
+            return self.keep_local(provider, path);
+        }
+        let fetching = path.with_extension(format!("{}.lock", provider.harness().name()));
+        match store::try_lock(&fetching) {
+            Ok(Some(_lock)) => self.fetch_locked(provider, path, now_ms),
+            Ok(None) => self.keep_local(provider, path),
+            Err(err) => StoreEntry {
+                error: Some(format!("cannot lock the quota cache: {err}")),
+                ..entry
+            },
+        }
+    }
+
+    fn keep_local(&self, provider: &dyn QuotaProvider, path: &Path) -> StoreEntry {
+        Store::update(path, |store| {
             let mut entry = store.entry(provider.harness()).cloned().unwrap_or_default();
-            let mut fetch_note = None;
-            if self.fetch_due(provider.as_ref(), &entry, now_ms) {
+            let (snapshots, _) = self.read_current(provider, &entry);
+            if !snapshots.is_empty() {
+                entry.snapshots = snapshots;
+                store.set(provider.harness(), entry.clone());
+            }
+            entry
+        })
+    }
+
+    fn fetch_locked(&self, provider: &dyn QuotaProvider, path: &Path, now_ms: i64) -> StoreEntry {
+        let claimed = Store::update(path, |store| {
+            let mut entry = store.entry(provider.harness()).cloned().unwrap_or_default();
+            self.fetch_due(provider, &entry, now_ms).then(|| {
                 entry.last_attempt_ms = Some(now_ms);
                 store.set(provider.harness(), entry.clone());
-                let _ = store.save(&path);
-                entry.error = match provider.fetch(self.runner.as_ref()) {
-                    FetchOutcome::Failed(err) => Some(err),
-                    FetchOutcome::Done => None,
-                };
-                fetch_note = Some(now_ms);
-            }
-            let current = self.read_current(provider.as_ref(), &entry);
-            if let (Some(attempt), None) = (fetch_note, &entry.error) {
-                let refreshed = current
-                    .0
-                    .iter()
-                    .any(|s| s.fetched_at_ms.is_some_and(|t| t >= attempt));
-                if !refreshed {
-                    entry.error = Some("fetch did not refresh the quota data".to_owned());
-                }
-            }
-            if !current.0.is_empty() {
-                entry.snapshots = current.0;
-            }
-            if fetch_note.is_some() || store.entry(provider.harness()) != Some(&entry) {
-                store.set(provider.harness(), entry.clone());
-                let _ = store.save(&path);
-            }
-            out.extend(self.resolve(provider.as_ref(), Some(&entry), now_ms));
+                entry
+            })
+        });
+        let Some(mut entry) = claimed else {
+            return self.keep_local(provider, path);
+        };
+        entry.error = match provider.fetch(self.runner.as_ref()) {
+            FetchOutcome::Failed(err) => Some(err),
+            FetchOutcome::Done => None,
+        };
+        let (snapshots, _) = self.read_current(provider, &entry);
+        let refreshed = snapshots
+            .iter()
+            .any(|s| s.fetched_at_ms.is_some_and(|t| t >= now_ms));
+        if entry.error.is_none() && !refreshed {
+            entry.error = Some("fetch did not refresh the quota data".to_owned());
         }
-        out
+        if !snapshots.is_empty() {
+            entry.snapshots = snapshots;
+        }
+        Store::update(path, |store| store.set(provider.harness(), entry.clone()));
+        entry
     }
 
     fn fetch_due(&self, provider: &dyn QuotaProvider, entry: &StoreEntry, now_ms: i64) -> bool {

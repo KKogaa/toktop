@@ -1,6 +1,9 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::{json, Value};
 
@@ -37,7 +40,7 @@ fn write_home(home: &Path) {
 }
 
 fn run_summary(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_toktop"))
+    toktop_bin::toktop()
         .arg("summary")
         .args(args)
         .env("HOME", home)
@@ -151,7 +154,7 @@ fn json_with_window_scopes_harness_totals_to_that_window() {
 
 #[test]
 fn json_errors_go_to_stderr_and_leave_stdout_empty() {
-    let output = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let output = toktop_bin::toktop()
         .args(["summary", "--json"])
         .env_remove("HOME")
         .output()

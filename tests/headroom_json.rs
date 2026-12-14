@@ -1,6 +1,9 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::{json, Value};
 use toktop::cli::summary_with_fleet;
@@ -115,7 +118,7 @@ fn find_model<'a>(report: &'a Value, harness: &str, model: &str) -> &'a Value {
 }
 
 fn run_json(home: &Path, args: &[&str], fleet_models: Option<&Path>) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_toktop"));
+    let mut cmd = toktop_bin::toktop();
     cmd.args(["summary", "--json"])
         .args(args)
         .env("HOME", home)

@@ -1,9 +1,12 @@
 //! Spawning vendor CLIs under ADR 0004: null stdin, captured output, hard timeout then kill.
 
 use std::io::{Read, Write};
-use std::process::{Command, ExitStatus, Stdio};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use crate::settings::Settings;
 
 /// Captured result of a finished command.
 #[derive(Debug, Clone)]
@@ -65,6 +68,57 @@ fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<String
     })
 }
 
+/// `xdg-open` honours a no-op `BROWSER` only on a generic desktop, so these plus no display stop a
+/// signed-out vendor CLI from opening a browser.
+const NO_BROWSER_ENV: [(&str, &str); 2] =
+    [("BROWSER", "true"), ("XDG_CURRENT_DESKTOP", "X-Generic")];
+const DISPLAY_ENV: [&str; 2] = ["DISPLAY", "WAYLAND_DISPLAY"];
+
+fn isolate(command: &mut Command) {
+    command.process_group(0);
+    // SAFETY: `prctl` is async-signal-safe and touches no memory of the forked process.
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+}
+
+fn kill_group(child: &mut Child) {
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+    }
+    let _ = child.wait();
+}
+
+fn has_sign_in_link(text: &str) -> bool {
+    text.contains("https://") && text.contains("/oauth")
+}
+
+fn drain_with_deadline(
+    stdout: thread::JoinHandle<String>,
+    stderr: thread::JoinHandle<String>,
+) -> CommandOutput {
+    let deadline = Instant::now() + Settings::bundled().killed_drain;
+    std::iter::repeat(())
+        .take_while(|()| Instant::now() < deadline)
+        .take_while(|()| !(stdout.is_finished() && stderr.is_finished()))
+        .for_each(|()| thread::sleep(Duration::from_millis(20)));
+    let collect = |handle: thread::JoinHandle<String>| {
+        if handle.is_finished() {
+            handle.join().unwrap_or_default()
+        } else {
+            String::new()
+        }
+    };
+    CommandOutput {
+        status: None,
+        stdout: collect(stdout),
+        stderr: collect(stderr),
+    }
+}
+
 fn run_process(
     program: &str,
     args: &[&str],
@@ -72,21 +126,26 @@ fn run_process(
     stdin: Option<&[u8]>,
     timeout: Duration,
 ) -> Result<CommandOutput, RunError> {
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .envs(env.iter().copied())
+        .envs(NO_BROWSER_ENV)
         .stdin(if stdin.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| match err.kind() {
-            std::io::ErrorKind::NotFound => RunError::NotFound,
-            _ => RunError::Spawn(err.to_string()),
-        })?;
+        .stderr(Stdio::piped());
+    for name in DISPLAY_ENV {
+        command.env_remove(name);
+    }
+    isolate(&mut command);
+    let mut child = command.spawn().map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound => RunError::NotFound,
+        _ => RunError::Spawn(err.to_string()),
+    })?;
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     if let Some(bytes) = stdin {
@@ -98,16 +157,19 @@ fn run_process(
     let deadline = Instant::now() + timeout;
     let status: ExitStatus = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(RunError::Timeout(timeout));
+            Ok(Some(status)) if stdout.is_finished() && stderr.is_finished() => break status,
+            Ok(_) if Instant::now() >= deadline => {
+                kill_group(&mut child);
+                let output = drain_with_deadline(stdout, stderr);
+                return if has_sign_in_link(&output.stdout) || has_sign_in_link(&output.stderr) {
+                    Ok(output)
+                } else {
+                    Err(RunError::Timeout(timeout))
+                };
             }
-            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Ok(_) => thread::sleep(Duration::from_millis(20)),
             Err(err) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_group(&mut child);
                 return Err(RunError::Spawn(err.to_string()));
             }
         }

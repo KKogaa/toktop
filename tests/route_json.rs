@@ -1,6 +1,9 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::{json, Value};
 use toktop::cli::route_with_fleet;
@@ -36,7 +39,7 @@ fn run_cli_with_env(
     fleet_route: Option<&Path>,
     extra_env: &[(&str, &str)],
 ) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_toktop"));
+    let mut cmd = toktop_bin::toktop();
     cmd.args(args)
         .env("HOME", home)
         .env_remove("XDG_STATE_HOME")
@@ -346,6 +349,7 @@ fn cli_route_uses_fleet_route_json_for_balanced_picks_warnings_skipped_and_exit_
         &script,
         &format!(
             r#"#!/bin/sh
+PATH=/usr/bin:/bin
 if [ "$1" != "pick" ] || [ "$3" != "--json" ] || [ "$4" != "--no-sync" ]; then
   echo "unexpected args: $*" >&2
   exit 9

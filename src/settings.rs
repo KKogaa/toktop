@@ -17,6 +17,8 @@ pub struct Settings {
     pub cache_save_interval: Duration,
     /// How far back `opencode.db` is searched for rate-limit errors.
     pub opencode_lookback: Duration,
+    /// How long a killed vendor CLI's output is still waited for.
+    pub killed_drain: Duration,
 }
 
 #[derive(Default, Deserialize)]
@@ -24,6 +26,7 @@ pub struct Settings {
 struct File {
     cache: CacheSection,
     opencode: OpencodeSection,
+    vendor_cli: VendorCliSection,
 }
 
 #[derive(Default, Deserialize)]
@@ -36,6 +39,12 @@ struct CacheSection {
 #[serde(default, deny_unknown_fields)]
 struct OpencodeSection {
     limit_lookback_days: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct VendorCliSection {
+    killed_drain_ms: Option<u64>,
 }
 
 impl Settings {
@@ -77,9 +86,16 @@ impl Settings {
                 .limit_lookback_days
                 .or(defaults.opencode.limit_lookback_days),
         )?;
+        let drain_ms = positive(
+            "vendor_cli.killed_drain_ms",
+            user.vendor_cli
+                .killed_drain_ms
+                .or(defaults.vendor_cli.killed_drain_ms),
+        )?;
         Ok(Self {
             cache_save_interval: Duration::from_secs(save_secs),
             opencode_lookback: Duration::from_secs(lookback_days.saturating_mul(SECS_PER_DAY)),
+            killed_drain: Duration::from_millis(drain_ms),
         })
     }
 }

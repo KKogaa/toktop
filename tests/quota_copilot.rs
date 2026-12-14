@@ -1,9 +1,11 @@
+#[path = "common/toktop_bin.rs"]
+mod toktop_bin;
+
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -481,7 +483,7 @@ fn cli_fetches_via_fake_gh_and_curl_and_reuses_cache() {
     .unwrap();
     fs::set_permissions(&curl_path, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let out = toktop_bin::toktop()
         .args(["quota", "--json"])
         .env("HOME", home.path())
         .env("PATH", bin.path())
@@ -519,7 +521,7 @@ fn cli_fetches_via_fake_gh_and_curl_and_reuses_cache() {
     assert!(copilot["error"].is_null());
 
     fs::remove_file(&marker).unwrap();
-    let status_out = Command::new(env!("CARGO_BIN_EXE_toktop"))
+    let status_out = toktop_bin::toktop()
         .arg("status")
         .env("HOME", home.path())
         .env("PATH", bin.path())

@@ -130,9 +130,16 @@ pub fn parse_quota_json(text: &str, fetched_at_ms: i64) -> Result<Vec<QuotaSnaps
 
 fn mentions_login(text: &str) -> bool {
     let text = text.to_lowercase();
-    ["login", "log in", "logged in", "authenticat", "sign in"]
-        .iter()
-        .any(|needle| text.contains(needle))
+    [
+        "login",
+        "log in",
+        "logged in",
+        "authenticat",
+        "sign in",
+        "/oauth",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
 }
 
 impl QuotaProvider for AgyQuota {

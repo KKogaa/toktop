@@ -1,3 +1,6 @@
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -318,6 +321,7 @@ fn refresher_never_blocks_the_caller_on_a_slow_fetch() {
 }
 
 fn script(dir: &Path, name: &str, body: &str) -> String {
+    isolated_path::no_vendor_clis();
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join(name);
     fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -328,7 +332,7 @@ fn script(dir: &Path, name: &str, body: &str) -> String {
 #[test]
 fn system_runner_kills_a_command_that_outlives_the_timeout() {
     let dir = TempDir::new().unwrap();
-    let slow = script(dir.path(), "slow", "sleep 30");
+    let slow = script(dir.path(), "slow", "/bin/sleep 30");
     let begun = Instant::now();
     let err = SystemRunner
         .run(&slow, &[], Duration::from_millis(300))

@@ -124,9 +124,16 @@ pub fn parse_claude_json(text: &str) -> Result<Option<QuotaSnapshot>, String> {
 
 fn mentions_login(text: &str) -> bool {
     let text = text.to_lowercase();
-    ["login", "log in", "logged in", "authenticat", "sign in"]
-        .iter()
-        .any(|needle| text.contains(needle))
+    [
+        "login",
+        "log in",
+        "logged in",
+        "authenticat",
+        "sign in",
+        "/oauth",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
 }
 
 impl QuotaProvider for ClaudeQuota {
