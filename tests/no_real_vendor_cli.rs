@@ -1,5 +1,3 @@
-//! Guards the test suite itself: no test may start a vendor CLI from the developer's `PATH`.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 

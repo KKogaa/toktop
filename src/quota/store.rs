@@ -24,7 +24,6 @@ pub struct StoreEntry {
     pub snapshots: Vec<QuotaSnapshot>,
 }
 
-/// An exclusive `flock`, released on drop or when the process dies.
 #[derive(Debug)]
 pub struct FileLock(#[allow(dead_code)] File);
 
@@ -37,14 +36,12 @@ fn flock(path: &Path, operation: libc::c_int) -> io::Result<FileLock> {
         .truncate(false)
         .write(true)
         .open(path)?;
-    // SAFETY: the descriptor stays open for as long as `file` lives.
     if unsafe { libc::flock(file.as_raw_fd(), operation) } != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(FileLock(file))
 }
 
-/// `Ok(None)` when another holder has the lock.
 pub fn try_lock(path: &Path) -> io::Result<Option<FileLock>> {
     match flock(path, libc::LOCK_EX | libc::LOCK_NB) {
         Ok(lock) => Ok(Some(lock)),
@@ -73,9 +70,6 @@ impl Store {
             })
     }
 
-    /// Load, edit and save under a lock, so concurrent instances don't undo each other's writes.
-    /// The lock is only held for the edit, never across a fetch. When the lock or the file can't
-    /// be written, the edit still applies to what was read.
     pub fn update<T>(path: &Path, edit: impl FnOnce(&mut Self) -> T) -> T {
         let _lock = flock(&path.with_extension("json.lock"), libc::LOCK_EX).ok();
         let mut store = Self::load(path);

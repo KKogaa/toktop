@@ -1,6 +1,3 @@
-//! A quota fetch never opens a browser, leaves no process behind and runs once at a time, against
-//! a fake `agy` on `PATH`.
-
 #[path = "common/toktop_bin.rs"]
 mod toktop_bin;
 
@@ -20,9 +17,9 @@ use toktop::quota::{
 use toktop::sources::Roots;
 
 const NOW_MS: i64 = 1_800_000_000_000;
+const PAST_REFRESH_INTERVAL_MS: i64 = 3_600_000;
 const QUOTA_JSON: &str = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5,"reset_time":"2027-01-01T00:00:00Z"}]}]}}}"#;
 
-/// A fake `agy` shell script; it may only use builtins and absolute paths.
 fn roots(home: &Path) -> Roots {
     Roots {
         home: home.to_path_buf(),
@@ -176,7 +173,6 @@ fn agy_dies_with_a_toktop_that_is_killed_mid_fetch() {
     wait_for("agy to die", || !running(&agy));
 }
 
-/// Runs a second engine over the same cache while the first one is inside its fetch.
 struct Overlapping {
     home: PathBuf,
     calls: Arc<AtomicUsize>,
@@ -194,8 +190,7 @@ impl CommandRunner for Counting {
 impl CommandRunner for Overlapping {
     fn run(&self, _: &str, _: &[&str], timeout: Duration) -> Result<CommandOutput, RunError> {
         let second = agy_engine(&self.home, Arc::new(Counting(Arc::clone(&self.calls))));
-        // Past the interval, so only the lock can stop it.
-        second.refresh(NOW_MS + 3_600_000);
+        second.refresh(NOW_MS + PAST_REFRESH_INTERVAL_MS);
         Err(RunError::Timeout(timeout))
     }
 }

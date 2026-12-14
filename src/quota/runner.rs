@@ -66,14 +66,13 @@ fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<String
     })
 }
 
-/// A vendor CLI that thinks it is signed out tries to open a browser. Without a display, with a
-/// no-op `BROWSER` and a generic desktop (so `xdg-open` honours `BROWSER`), it can't.
+/// `xdg-open` honours a no-op `BROWSER` only on a generic desktop, so these plus no display stop a
+/// signed-out vendor CLI from opening a browser.
 const NO_BROWSER_ENV: [(&str, &str); 2] =
     [("BROWSER", "true"), ("XDG_CURRENT_DESKTOP", "X-Generic")];
 const DISPLAY_ENV: [&str; 2] = ["DISPLAY", "WAYLAND_DISPLAY"];
+const KILLED_DRAIN_LIMIT: Duration = Duration::from_millis(500);
 
-/// Start the child in its own process group, so a timeout can kill everything it spawned, and
-/// have the kernel kill it if toktop dies first.
 fn isolate(command: &mut Command) {
     command.process_group(0);
     // SAFETY: `prctl` is async-signal-safe and touches no memory of the forked process.
@@ -87,24 +86,21 @@ fn isolate(command: &mut Command) {
 
 fn kill_group(child: &mut Child) {
     if let Ok(group) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: plain syscall; the group is the one `isolate` created for this child.
         unsafe { libc::killpg(group, libc::SIGKILL) };
     }
     let _ = child.wait();
 }
 
-/// A sign-in link in the output: the command was waiting for someone to log in.
 fn has_sign_in_link(text: &str) -> bool {
     text.contains("https://") && text.contains("/oauth")
 }
 
-/// What a killed command had printed. A process that left the group can keep a pipe open, so
-/// the wait for the readers is bounded.
-fn drained(
+fn drain_with_deadline(
     stdout: thread::JoinHandle<String>,
     stderr: thread::JoinHandle<String>,
 ) -> CommandOutput {
-    for _ in 0..25 {
+    let deadline = Instant::now() + KILLED_DRAIN_LIMIT;
+    while Instant::now() < deadline {
         if stdout.is_finished() && stderr.is_finished() {
             break;
         }
@@ -165,7 +161,7 @@ fn run_process(
             Ok(Some(status)) if stdout.is_finished() && stderr.is_finished() => break status,
             Ok(_) if Instant::now() >= deadline => {
                 kill_group(&mut child);
-                let output = drained(stdout, stderr);
+                let output = drain_with_deadline(stdout, stderr);
                 return if has_sign_in_link(&output.stdout) || has_sign_in_link(&output.stderr) {
                     Ok(output)
                 } else {

@@ -237,7 +237,6 @@ fn cli_broken_file_warns_on_stderr_and_keeps_json_stdout_valid() {
     );
     assert!(stderr.contains("using built-in prices"), "{stderr}");
 
-    // The table falls back to the built-in API-equivalent alias price.
     let text = String::from_utf8(run_summary(home.path(), &[]).stdout).unwrap();
     assert!(text.contains("gemini-4-neon-preview"), "{text}");
     assert!(text.contains("$3.30"), "{text}");

@@ -282,8 +282,7 @@ impl QuotaEngine {
     }
 
     /// Fetch what is due (never with `offline`), then return the current snapshots.
-    /// Blocks for up to [`FETCH_TIMEOUT`] per provider that needs a fetch. A provider another
-    /// instance is already fetching is served from the cache.
+    /// Blocks for up to [`FETCH_TIMEOUT`] per provider that needs a fetch.
     pub fn refresh(&self, now_ms: i64) -> Vec<QuotaSnapshot> {
         let path = self.roots.quota_cache_path();
         self.providers
@@ -314,7 +313,6 @@ impl QuotaEngine {
         }
     }
 
-    /// Cache what the harness's local files say, without touching the last attempt.
     fn keep_local(&self, provider: &dyn QuotaProvider, path: &Path) -> StoreEntry {
         Store::update(path, |store| {
             let mut entry = store.entry(provider.harness()).cloned().unwrap_or_default();
@@ -327,12 +325,9 @@ impl QuotaEngine {
         })
     }
 
-    /// Fetch while holding the harness's fetch lock. The attempt is saved before the vendor CLI
-    /// starts, so a failed or killed fetch still waits a full interval.
     fn fetch_locked(&self, provider: &dyn QuotaProvider, path: &Path, now_ms: i64) -> StoreEntry {
         let claimed = Store::update(path, |store| {
             let mut entry = store.entry(provider.harness()).cloned().unwrap_or_default();
-            // Another instance may have fetched since the first look.
             self.fetch_due(provider, &entry, now_ms).then(|| {
                 entry.last_attempt_ms = Some(now_ms);
                 store.set(provider.harness(), entry.clone());
