@@ -19,10 +19,12 @@ fn tests_start_the_binary_and_quota_code_only_with_an_isolated_path() {
         .filter(|path| {
             let text = fs::read_to_string(path).unwrap();
             let raw_binary = text.contains("CARGO_BIN_EXE_toktop");
-            let real_quota = ["quota_refresh(", "with_default_providers("]
+            let isolated = text.contains("set_var(\"PATH\"")
+                || text.contains("isolated_path::no_vendor_clis()");
+            let real_quota = ["SystemRunner", "quota_refresh(", "with_default_providers("]
                 .iter()
                 .any(|call| text.contains(call))
-                && !text.contains("set_var(\"PATH\"");
+                && !isolated;
             raw_binary || real_quota
         })
         .collect();

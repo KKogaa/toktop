@@ -76,7 +76,9 @@ Rules every quota and model-list provider follows:
 3. **10 s timeout, then kill.** A command still running after 10 s is killed and reaped, and
    the fetch counts as failed. Each command runs in its own process group and the whole group is
    killed, so nothing it started survives. If toktop itself dies first, the kernel kills the
-   command (`PR_SET_PDEATHSIG`; processes the command started are not covered in that case).
+   command (`PR_SET_PDEATHSIG`). Processes the command itself started are not covered then: this
+   includes Ctrl-C and terminal hangup (`tmux kill-server`), which no longer reach the command's own
+   process group.
 4. **stdin closed.** Interactive commands get a null stdin, so a login or confirmation prompt can't
    hang them; `curl -K -` receives its fixed header config on a piped stdin that is written and
    closed immediately so it cannot hang either. stdout and stderr are captured, never passed to the

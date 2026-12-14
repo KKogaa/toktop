@@ -6,6 +6,8 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::settings::Settings;
+
 /// Captured result of a finished command.
 #[derive(Debug, Clone)]
 pub struct CommandOutput {
@@ -71,7 +73,6 @@ fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<String
 const NO_BROWSER_ENV: [(&str, &str); 2] =
     [("BROWSER", "true"), ("XDG_CURRENT_DESKTOP", "X-Generic")];
 const DISPLAY_ENV: [&str; 2] = ["DISPLAY", "WAYLAND_DISPLAY"];
-const KILLED_DRAIN_LIMIT: Duration = Duration::from_millis(500);
 
 fn isolate(command: &mut Command) {
     command.process_group(0);
@@ -99,13 +100,11 @@ fn drain_with_deadline(
     stdout: thread::JoinHandle<String>,
     stderr: thread::JoinHandle<String>,
 ) -> CommandOutput {
-    let deadline = Instant::now() + KILLED_DRAIN_LIMIT;
-    while Instant::now() < deadline {
-        if stdout.is_finished() && stderr.is_finished() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    let deadline = Instant::now() + Settings::bundled().killed_drain;
+    std::iter::repeat(())
+        .take_while(|()| Instant::now() < deadline)
+        .take_while(|()| !(stdout.is_finished() && stderr.is_finished()))
+        .for_each(|()| thread::sleep(Duration::from_millis(20)));
     let collect = |handle: thread::JoinHandle<String>| {
         if handle.is_finished() {
             handle.join().unwrap_or_default()

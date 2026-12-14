@@ -1,3 +1,5 @@
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
 #[path = "common/toktop_bin.rs"]
 mod toktop_bin;
 
@@ -27,6 +29,7 @@ fn roots(home: &Path) -> Roots {
 }
 
 fn fake_agy(dir: &Path, body: &str) -> PathBuf {
+    isolated_path::no_vendor_clis();
     let path = dir.join("agy");
     fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
